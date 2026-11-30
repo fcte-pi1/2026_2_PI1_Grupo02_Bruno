@@ -55,8 +55,10 @@ void odometriaAtualizarAvanco(int32_t distanciaMovimentoMm);
 void odometriaRegistrarParadaMovimento(void);
 
 // Consolida imediatamente a célula final ao término normal de FRENTE / FRENTE_ATE_EVENTO
-// (antes da pausa de 1500 ms da curva) caso o acumulado residual seja >= meia célula (35 unid)
-void odometriaConcluirTrechoReto(void);
+// (antes da pausa de 1500 ms da curva) caso o acumulado residual seja >= meia célula (36 unid).
+// Quando garantirAvancoPosCurva == true (saída de curva confirmada por abertura à direita),
+// assegura ao menos +1 célula desde o último giro sem risco de contagem dupla.
+void odometriaConcluirTrechoReto(bool garantirAvancoPosCurva = false);
 
 // Atualiza a orientação após curvaPivot(graus) ou giro180()
 void odometriaAplicarGiro(int16_t graus);

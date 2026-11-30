@@ -39,6 +39,7 @@ static int32_t g_proximaCompensacaoRecuoMm = 0;
 static int32_t g_compensacaoPendenteMm = 0;
 static int32_t g_acumuladoCelulaMm = 0;
 static int32_t g_avancoDesdeUltimoGiroMm = 0;
+static int g_celulasDesdeUltimoGiro = 0;
 static bool g_houveRecuoDesatolamento = false;
 static unsigned long g_ultimoTempoVelMs = 0;
 static int32_t g_distVelRefMm = 0;
@@ -81,6 +82,7 @@ static void avancarUmaCelulaLocked(void) {
     g_prevCol = g_col;
     g_row = nextRow;
     g_col = nextCol;
+    g_celulasDesdeUltimoGiro++;
     g_poseAlterada = true;
 
     if (g_row == g_goalRow && g_col == g_goalCol) {
@@ -156,6 +158,7 @@ void odometriaConfigurarExecucao(int rows, int cols, StartPosition startPos) {
   g_compensacaoPendenteMm = 0;
   g_acumuladoCelulaMm = 0;
   g_avancoDesdeUltimoGiroMm = PASSO_CELULA_ENC_MM;
+  g_celulasDesdeUltimoGiro = 0;
   g_houveRecuoDesatolamento = false;
   g_ultimoTempoVelMs = millis();
   g_distVelRefMm = 0;
@@ -283,15 +286,19 @@ void odometriaRegistrarParadaMovimento(void) {
   portEXIT_CRITICAL(&odometriaMux);
 }
 
-void odometriaConcluirTrechoReto(void) {
+void odometriaConcluirTrechoReto(bool garantirAvancoPosCurva) {
   portENTER_CRITICAL(&odometriaMux);
   g_speedMetersPerSec = g_speedMetersPerSec * 0.85f;
   int32_t acum = g_acumuladoCelulaMm;
   int n = consolidarCelulasLocked();
+  if (garantirAvancoPosCurva && g_celulasDesdeUltimoGiro == 0 && !g_goalReached) {
+    avancarUmaCelulaLocked();
+    n += 1;
+  }
   int row = g_row, col = g_col;
   Heading h = g_heading;
   portEXIT_CRITICAL(&odometriaMux);
-  logMarco("fim_reta", acum, n, row, col, h);
+  logMarco(garantirAvancoPosCurva ? "fim_curva" : "fim_reta", acum, n, row, col, h);
 }
 
 void odometriaAplicarGiro(int16_t graus) {
@@ -319,6 +326,7 @@ void odometriaAplicarGiro(int16_t graus) {
   // Se HOUVER ré (alinharAtras == true), odometriaDefinirCompensacaoRecuo zera esse valor.
   g_acumuladoCelulaMm = giro180Explicito ? 0 : 30;
   g_avancoDesdeUltimoGiroMm = 0;
+  g_celulasDesdeUltimoGiro = 0;
   g_houveRecuoDesatolamento = false;
   g_poseAlterada = true;
   Heading h = g_heading;

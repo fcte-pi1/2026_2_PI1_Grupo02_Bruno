@@ -251,6 +251,7 @@ void FRENTE(int32_t mm, bool saidaCurva, int32_t distSairCelula) {
   int32_t distComParedeDir = 0;
   bool confirmouParedeDir = false;
   bool perdeuParedeDir = false;
+  bool saiuCelulaPorAbertura = false;
 
   while (!isFinalMovimento()) {
     int32_t distAtual = distancia_mm;
@@ -290,6 +291,7 @@ void FRENTE(int32_t mm, bool saidaCurva, int32_t distSairCelula) {
           distAtual >= distSairCelula && !temParedeDireita) {
         Serial.printf(">>> [SAIDA CURVA] Direita aberta em %d (limiar %d) -> parando para curvar\n",
                       (int)distAtual, (int)distSairCelula);
+        saiuCelulaPorAbertura = true;
         break;
       }
     }
@@ -317,10 +319,13 @@ void FRENTE(int32_t mm, bool saidaCurva, int32_t distSairCelula) {
   if (perdeuParedeDir && !temParedeFrente && bRodarControle && AVANCO_POS_BORDA_SAIDA_CURVA > 0) {
     Serial.printf(">>> [SAIDA CURVA] Parede direita acabou em %d -> avancando pos-borda (%d)\n",
                   (int)distFinal, AVANCO_POS_BORDA_SAIDA_CURVA);
-    // A FRENTE() interna consolida a célula ao final (mesmo padrão do FRENTE_ATE_EVENTO)
+    // A FRENTE() interna avança o pós-borda; em seguida garante a consolidação de +1 célula pós-curva
     FRENTE(AVANCO_POS_BORDA_SAIDA_CURVA, false);
+    if (bRodarControle) {
+      odometriaConcluirTrechoReto(true);
+    }
   } else {
-    odometriaConcluirTrechoReto();                         // [VINICIUS] odometria
+    odometriaConcluirTrechoReto(perdeuParedeDir || saiuCelulaPorAbertura); // [VINICIUS] odometria
     delay(150);
   }
 }

@@ -8,11 +8,11 @@
 // =============================================================================
 
 // Rede Wi-Fi (mesma rede local do PC onde o Docker/Mosquitto está rodando)
-#define WIFI_SSID "OLIVEIRA"
-#define WIFI_PASSWORD "edu591730"
+#define WIFI_SSID "testeEsp"
+#define WIFI_PASSWORD "teste123"
 
 // Broker MQTT (IP da máquina com Docker na rede local, ex.: "192.168.1.100")
-#define MQTT_BROKER_HOST "192.168.15.155"
+#define MQTT_BROKER_HOST "192.168.137.1"
 #define MQTT_BROKER_PORT 1883
 #define MQTT_USERNAME "ratocego"
 #define MQTT_PASSWORD "teste123"
