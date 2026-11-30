@@ -89,6 +89,23 @@ static void avancarUmaCelulaLocked(void) {
   }
 }
 
+// Marco (parada na parede frontal, fim de borda, pré-curva): o robô está, por construção,
+// no centro de uma célula. Arredonda o acumulado para a célula inteira mais próxima
+// (limiar único de meia célula) e descarta o resto, impedindo que o drift acumule.
+static int consolidarCelulasLocked(void) {
+  int n = (int)((g_acumuladoCelulaMm + LIMIAR_CONSOLIDAR_CELULA_GIRO_MM) / PASSO_CELULA_ENC_MM);
+  for (int i = 0; i < n && !g_goalReached; i++) {
+    avancarUmaCelulaLocked();
+  }
+  g_acumuladoCelulaMm = 0;
+  return n;
+}
+
+static void logMarco(const char* marco, int32_t acum, int n, int row, int col, Heading h) {
+  Serial.printf("[ODOM] marco=%s acum=%d -> +%d celula(s) -> (%d,%d) %s\n",
+                marco, (int)acum, n, row, col, headingToString(h));
+}
+
 static void aplicarRotacaoHeadingLocked(int16_t graus) {
   if (graus == 180 || graus == -180) {
     g_heading = static_cast<Heading>((static_cast<uint8_t>(g_heading) + 2) % 4);
@@ -269,35 +286,24 @@ void odometriaRegistrarParadaMovimento(void) {
 void odometriaConcluirTrechoReto(void) {
   portENTER_CRITICAL(&odometriaMux);
   g_speedMetersPerSec = g_speedMetersPerSec * 0.85f;
-  // Quando o robô termina normalmente um movimento para frente (parando no sensor frontal,
-  // na borda lateral ou no alvo de 1 célula pós-curva), se já percorreu >= 35 unidades (~8 cm)
-  // dentro da célula à frente, consolida a entrada imediatamente (sem esperar os 2 s da curva).
-  if (g_acumuladoCelulaMm >= 35) {
-    avancarUmaCelulaLocked();
-  }
-  g_acumuladoCelulaMm = 0;
+  int32_t acum = g_acumuladoCelulaMm;
+  int n = consolidarCelulasLocked();
+  int row = g_row, col = g_col;
+  Heading h = g_heading;
   portEXIT_CRITICAL(&odometriaMux);
+  logMarco("fim_reta", acum, n, row, col, h);
 }
 
 void odometriaAplicarGiro(int16_t graus) {
-  portENTER_CRITICAL(&odometriaMux);
-  // Se o robô percorreu pelo menos meia célula física (>= 36 unidades = 8,25 cm) antes da curva
-  // (ex.: sensor frontal parou o robô antes de completar as 72 unidades da célula),
-  // consolida a entrada nessa célula antes de virar.
-  if (g_acumuladoCelulaMm >= LIMIAR_CONSOLIDAR_CELULA_GIRO_MM) {
-    avancarUmaCelulaLocked();
-  }
-
-  // Se o giro ocorreu imediatamente após uma batida/desatolamento (RE) com avanço < 36 unidades,
-  // trata-se apenas de realinhamento do chassi para desencostar da parede lateral do corredor,
-  // portanto não rotaciona a bússola de 90° em falso (a menos que seja um giro explícito de 180°).
   bool giro180Explicito = (graus == 180 || graus == -180);
-  if (!giro180Explicito && g_houveRecuoDesatolamento && g_avancoDesdeUltimoGiroMm < LIMIAR_CONSOLIDAR_CELULA_GIRO_MM) {
-    g_houveRecuoDesatolamento = false;
-    g_acumuladoCelulaMm = 0;
-    portEXIT_CRITICAL(&odometriaMux);
-    return;
-  }
+
+  portENTER_CRITICAL(&odometriaMux);
+  // Marco pré-curva: consolida a célula em que o robô está antes de virar.
+  // O giro só chega aqui se o controlador o confirmou pelos encoders (curvaPivot/giro180),
+  // então a rotação do heading é sempre aplicada.
+  int32_t acum = g_acumuladoCelulaMm;
+  int n = consolidarCelulasLocked();
+  int rowAntes = g_row, colAntes = g_col;
 
   aplicarRotacaoHeadingLocked(graus);
 
@@ -315,7 +321,9 @@ void odometriaAplicarGiro(int16_t graus) {
   g_avancoDesdeUltimoGiroMm = 0;
   g_houveRecuoDesatolamento = false;
   g_poseAlterada = true;
+  Heading h = g_heading;
   portEXIT_CRITICAL(&odometriaMux);
+  logMarco("pre_curva", acum, n, rowAntes, colAntes, h);
 }
 
 bool odometriaObjetivoAlcancado(void) {

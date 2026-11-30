@@ -456,6 +456,13 @@ void curvaPivot(int16_t graus) {
       ultimoGrau = distancia_deg;
       tempoUltimoMovimento = millis();
     } else if (millis() - tempoUltimoMovimento >= TEMPO_TRAVAMENTO_MS) {
+      // Travou durante a curva: o chassi pode já ter girado quase tudo. Decide pelos encoders
+      // (antes de RE() zerar distancia_deg) para o heading não dessincronizar da posição real.
+      int32_t grausFeitos = distancia_deg;
+      if (grausFeitos * 100 >= (int32_t)abs(graus) * LIMIAR_GIRO_CONFIRMADO_PCT) {
+        Serial.printf(">>> [CURVA] Travou com %d/%d graus: giro considerado concluido.\n", (int)grausFeitos, (int)abs(graus));
+        odometriaAplicarGiro(graus);
+      }
       tratarTravamento();
       return;
     }
@@ -546,6 +553,11 @@ void giro180(void) {
       tempoUltimoMovimento = millis();
     } else if (millis() - tempoUltimoMovimento >= TEMPO_TRAVAMENTO_MS) {
       giroDuasRodas = false;
+      int32_t grausFeitos = distancia_deg;
+      if (grausFeitos * 100 >= (int32_t)GRAUS_GIRO_180 * LIMIAR_GIRO_CONFIRMADO_PCT) {
+        Serial.printf(">>> [GIRO180] Travou com %d/%d graus: giro considerado concluido.\n", (int)grausFeitos, (int)GRAUS_GIRO_180);
+        odometriaAplicarGiro(180);
+      }
       tratarTravamento();
       return;
     }

@@ -40,6 +40,8 @@
 #define DIST_SAIR_CURVA_SEM_RE        14  // Distância p/ direita aberta (curva SEM ré) - era 22
 #define AVANCO_POS_BORDA_SAIDA_CURVA  15  // Pós-borda exclusivo quando a parede acaba saindo de curva - era 25
 
+#define LIMIAR_GIRO_CONFIRMADO_PCT 75 // % do giro pedido que, se medido pelos encoders antes de travar, conta como giro concluído
+
 // Distância [mm] que o robô avança para a frente antes de dar o giro de 180°:
 #define AVANCO_ANTES_180 30
 
