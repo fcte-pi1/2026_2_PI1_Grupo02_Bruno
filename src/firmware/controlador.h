@@ -32,6 +32,7 @@
 
 // Distância extra [mm] que o robô avança após o sensor direito perder a parede:
 #define AVANCO_POS_BORDA 25
+#define LIMIAR_GIRO_CONFIRMADO_PCT 75 // % do giro pedido que, se medido pelos encoders antes de travar, conta como giro concluído
 
 // Distância [mm] que o robô avança para a frente antes de dar o giro de 180°:
 #define AVANCO_ANTES_180 30
