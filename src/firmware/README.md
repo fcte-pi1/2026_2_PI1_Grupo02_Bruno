@@ -1,7 +1,7 @@
 # Firmware — Rato Cego (ESP32)
 
 Firmware embarcado do robô **Micromouse ("Rato Cego")** desenvolvido para **ESP32** com arquitetura **FreeRTOS Dual-Core**:
-- **Core 1 (`loop()` + `Ticker` de 10 ms)**: Máquina de estados do seguidor de parede direita, controle PID de centralização lateral, leitura dos 4 sensores infravermelhos (ADC1), encoders quadratura via hardware PCNT, acionamento da ponte H L298N (LEDC PWM) e odometria passiva.
+- **Core 1 (`loop()`, ciclo nominal de 10 ms)**: Navegação, leitura dos quatro sensores IR e dos encoders, controle de potência dos motores e odometria. O acionamento dos motores pertence a esse fluxo, inclusive nas paradas remotas.
 - **Core 0 (`taskComunicacaoCore0`)**: Conexão Wi-Fi (`WIFI_STA`), cliente MQTT (`PubSubClient`) para comandos remotos (`start` / `interrupt`) e publicação de telemetria (`4 Hz`), além do monitoramento elétrico via barramento I²C (**INA219**).
 
 ---
@@ -10,10 +10,9 @@ Firmware embarcado do robô **Micromouse ("Rato Cego")** desenvolvido para **ESP
 
 | Arquivo | Responsabilidade |
 | :--- | :--- |
-| [`ratocego.ino`](ratocego.ino) | Inicialização (`setup()`), timer de controle (`10 ms`), leitura do botão físico `BOOT` e loop principal de navegação. |
-| [`controlador.h`](controlador.h) / [`controlador.cpp`](controlador.cpp) | Controle PID lateral, leitura dos encoders, detecção de travamento/colisão, alinhamento de ré e primitivas de movimento (`FRENTE`, `FRENTE_ATE_EVENTO`, `RE`, `curva`, `giro180`). |
-| [`seguidor_parede.h`](seguidor_parede.h) | Lógica de decisão do algoritmo seguidor de parede direita e verificação de conclusão do percurso. |
-| [`motores.h`](motores.h) / [`motores.cpp`](motores.cpp) | Acionamento PWM dos motores DC N20 pela ponte H L298N. |
+| [`ratocego.ino`](ratocego.ino) | Inicialização, botão `BOOT`, decisões do seguidor de parede direita e encerramento da corrida. |
+| [`controlador.h`](controlador.h) / [`controlador.cpp`](controlador.cpp) | Correção lateral, sincronização dos encoders, limites de manobra, recuperação de travamentos e curvas. |
+| [`motores.h`](motores.h) / [`motores.cpp`](motores.cpp) | Acionamento PWM dos motores DC N20. |
 | [`sensores.h`](sensores.h) / [`sensores.cpp`](sensores.cpp) | Leitura analógica dos 4 fototransistores IR (`FRONTAL`, `TRASEIRO`, `DIREITO`, `ESQUERDO`) e cálculo do erro lateral. |
 | [`odometria.h`](odometria.h) / [`odometria.cpp`](odometria.cpp) | Observador passivo *thread-safe* de posição `(row, column)` em células de `16,5 × 16,5 cm`, orientação (`NORTH`, `EAST`, `SOUTH`, `WEST`), distância percorrida (`m`) e velocidade média (`m/s`). |
 | [`wifi_controle.h`](wifi_controle.h) / [`wifi_controle.cpp`](wifi_controle.cpp) | Task FreeRTOS no Core 0 para gerenciamento de Wi-Fi, protocolo MQTT com o backend e leitura do sensor elétrico INA219. |
@@ -122,8 +121,8 @@ O script [`upload_esp32.ps1`](upload_esp32.ps1) mapeia automaticamente uma unida
 | Subsistema | Sinal | Pino GPIO (ESP32) |
 | :--- | :--- | :--- |
 | **Sensores IR (ADC1)** | Frontal / Traseiro / Direito / Esquerdo | `GPIO 34` / `GPIO 35` / `GPIO 36` / `GPIO 39` |
-| **Motor Esquerdo (L298N)** | `PWM_E` / `IN1_E` / `IN2_E` | `GPIO 23` / `GPIO 16` / `GPIO 17` |
-| **Motor Direito (L298N)** | `PWM_D` / `IN3_D` / `IN4_D` | `GPIO 27` / `GPIO 19` / `GPIO 18` |
+| **Motor Esquerdo** | `PWM_E` / `IN1_E` / `IN2_E` | `GPIO 23` / `GPIO 16` / `GPIO 17` |
+| **Motor Direito** | `PWM_D` / `IN3_D` / `IN4_D` | `GPIO 27` / `GPIO 19` / `GPIO 18` |
 | **Encoder Esquerdo** | `C1_ENC_E` / `C2_ENC_E` | `GPIO 32` / `GPIO 33` |
 | **Encoder Direito** | `C1_ENC_D` / `C2_ENC_D` | `GPIO 25` / `GPIO 26` |
 | **Sensor Elétrico INA219 (I²C)** | `SDA` / `SCL` | `GPIO 21` / `GPIO 22` |
@@ -131,26 +130,16 @@ O script [`upload_esp32.ps1`](upload_esp32.ps1) mapeia automaticamente uma unida
 
 ---
 
-## 7. Alterações Recentes e Pendências Conhecidas
+## 7. Validação em bancada e na pista
 
-### Alterações aplicadas nesta etapa
-- **Calibração da odometria para encoders em `HalfQuad` ([`odometria.cpp`](odometria.cpp)):**
-  - Como `initEncoders()` opera em `attachHalfQuad` (`2x`) enquanto `CNT_POR_1000MM = 4341` em `controlador.h` foi dimensionado para `FullQuad` (`4x`), a odometria foi calibrada com `PASSO_CELULA_ENC_MM = 72` (`16,5 cm` físicos por célula) e `ESCALA_DISTANCIA_REAL = 165.0f / 72.0f` para corrigir distância (`m`), velocidade (`m/s`) e avanço de células em linha reta.
-- **Saída de curva calibrada para 1 célula real ([`controlador.cpp`](controlador.cpp)):**
-  - `AVANCO_SAIDA_CURVA_ENC_MM = 76` em `curva()` (mantendo `usarSensores` ativo via `modoSaidaCurva`), evitando que o robô avance 2 células sem monitorar aberturas laterais após girar 90°.
-- **Consolidação imediata ao fim de cada trecho reto (`odometriaConcluirTrechoReto`) e compensação do pivô sem ré ([`odometria.cpp`](odometria.cpp), [`controlador.cpp`](controlador.cpp)):**
-  - Consolida a célula final assim que `FRENTE` / `FRENTE_ATE_EVENTO` para os motores (eliminando o atraso de `~2 s` causado por `TEMPO_PAUSA_ANTES_CURVA_MS`).
-  - Em curvas de 90° **sem ré** (`curva(±90, false)`), contabiliza `30` unidades de avanço longitudinal ganho pelo pivô de uma roda (`curvaPivot`), zerando esse offset quando há alinhamento de ré (`alinharNaParedeTraseira()`).
-  - Limita o desconto de `RE()` em travamentos (`<= 10` unidades) e filtra giros de realinhamento imediatamente após `tratarTravamento()` para não desorientar `g_heading`.
-- **Ajuste automático de orientação na largada (`odometriaAjustarOrientacaoLargada`):**
-  - Mantém `WEST` em `bottom_right` e `EAST` em `bottom_left`, ajustando para `NORTH` automaticamente caso os sensores laterais detectem o robô apontando para cima na célula inicial.
+Os testes em Linux executam o controlador, o loop, a odometria e os filtros com leituras de sensores e pulsos de encoder simulados.
 
-### Falhas conhecidas e itens pendentes para próximos testes
-1. **Validação em pista das curvas sem ré (`curva(±90, false)`):**
-   - A compensação de `30` unidades do pivô sem ré e a consolidação imediata em `odometriaConcluirTrechoReto()` já foram compiladas e gravadas no ESP32, mas o teste completo em pista foi interrompido por descarga da bateria na Execução `#75`. **Pendente:** testar com bateria carregada (selecionando `Inferior direito` / `bottom_right` na interface para a largada padrão do labirinto) e confirmar o reconhecimento de todas as células pós-curva.
-2. **Sensor elétrico INA219 físico sem resposta no barramento I²C:**
-   - O scan I²C em `SDA=21 / SCL=22` (e invertido `22 / 21`) não recebeu ACK do módulo INA219 físico. Enquanto o hardware não responde, o firmware envia uma estimativa dinâmica de bateria LiPo 2S. **Pendente:** revisar soldas, alimentação (`VCC`/`GND`) e trilhas `SDA`/`SCL` do módulo INA219 na placa.
-3. **Leitura precoce da parede frontal (`FRONTAL_TH = 2200`) em finais de corredor:**
-   - Em alguns cantos após corredores de 3 células, `FRONTAL < 2200` para o robô alguns milímetros antes de o sensor lateral liberar a abertura do canto, fazendo o robô ler `0b111` (beco sem saída) e executar `giro180()` em vez da curva de 90°. **Pendente:** avaliar ajuste fino de `FRONTAL_TH` / `LATERAL_TH` em [`sensores.h`](sensores.h) com a bateria carregada.
-4. **Queda de tensão (*brownout*) do ESP32 com bateria fraca:**
-   - Quando a bateria descarrega (velocidade caindo de `~0,30 m/s` para `< 0,11 m/s`), o pico de corrente dos motores nas curvas (`PWM = 120`) faz a entrada do regulador LM7805 cair abaixo de `~6,8 V`, derrubando a conexão Wi-Fi/MQTT do ESP32. **Recomendação:** recarregar a bateria antes de novas baterias de testes e considerar capacitor de desacoplamento adicional na linha de `5 V` do ESP32.
+```bash
+bash src/firmware/tests/host/run.sh
+```
+
+1. Com bateria carregada e rodas suspensas, confirme o sentido das duas rodas, o BOOT e a interrupção via MQTT. Em seguida, confira no chão o ângulo de cada pivô de 90° e da meia-volta. O alvo legado da meia-volta é 240 na conversão angular do encoder. O ângulo real depende da geometria e da aderência.
+2. Use um corredor reto e marque a troca de cada célula na interface. Comece no centro da célula de largada, apontando para leste em `bottom_left` ou oeste em `bottom_right`. O ajuste automático para norte usa as paredes laterais e pode ser ambíguo. A escala corrente usa 72 unidades do encoder para 165 mm. O passo de 180 mm também aparece nos registros de integração. Meça o passo entre centros e o deslocamento correspondente dos encoders na pista usada.
+3. Teste um canto aberto, um canto fechado e um beco. A saída inicial após um pivô usa o passo de uma célula do encoder e termina antes se encontrar parede frontal ou abertura à direita. Se uma abertura virar um falso beco, registre as quatro leituras no instante da parada para calibrar os limiares. O robô para ao repetir a mesma decisão de giro na mesma pose estimada e a telemetria representa a trajetória estimada. Labirintos com ilhas podem exigir um algoritmo com memória de paredes para chegar ao objetivo.
+4. Pelo monitor serial a 115200 baud, compare `F/T/E/D` no escuro, sob sombra e sob a luz que causa a falha, com parede e com corredor aberto. Os sensores usam mediana e histerese. A parada frontal usa a primeira mediana abaixo do limiar, e a abertura exige três amostras. O piso simultâneo dos quatro canais suspende o movimento e, se persistir por oito amostras, interrompe a corrida. Se a leitura com e sem parede colapsar sob o sol em um ou mais canais, teste uma proteção óptica opaca sobre o receptor. A compensação por leitura com emissor ligado e desligado depende de controle elétrico do emissor.
+5. O ensaio da corrida #75 registrou reinício por queda de tensão sob carga. Se o INA219 aparecer como `ESTIMADO` no serial, meça a alimentação sob carga e verifique o barramento I²C antes de usar a tensão da interface como diagnóstico.

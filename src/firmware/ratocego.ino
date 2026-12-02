@@ -1,176 +1,162 @@
-#include "seguidor_parede.h"
-#include <Ticker.h>
+#include "controlador.h"
+#include "config_mqtt.h"
+#include "motores.h"
+#include "odometria.h"
+#include "sensores.h"
+#include "wifi_controle.h"
+#include <string.h>
 
-#define PINO_BOOT 0
-#define TEMPO_LARGADA_MS 1500 // Tempo [ms] após soltar o BOOT para tirar a mão
+constexpr int PINO_BOOT = 0;
+constexpr int PINO_LED_AZUL = 2;
+constexpr unsigned long TEMPO_LARGADA_MS = 1500;
+constexpr uint8_t MAX_VISITAS_MESMA_POSE = 3;
 
-volatile bool bRodarControle = false;
-volatile bool bAguardandoLargada = false;
-volatile bool bParadoPeloBotaoBoot = false;
-volatile uint8_t paredes = 0;
+std::atomic<EstadoControle> estadoControle{EstadoControle::Parado};
+uint8_t paredes = 0;
+static bool aguardandoLargadaLocal = false;
+static uint8_t visitasGiro[MAZE_MAX_DIM][MAZE_MAX_DIM][4];
 
-Ticker timerControle;
-
-void initEncoders() {
-  ESP32Encoder::useInternalWeakPullResistors = puType::up;
-  encoder_esquerda.attachHalfQuad(C1_ENC_E, C2_ENC_E);
-  encoder_direita.attachHalfQuad(C1_ENC_D, C2_ENC_D);
-  encoder_esquerda.clearCount();
-  encoder_direita.clearCount();
+static bool pararControle() {
+  EstadoControle esperado = EstadoControle::Rodando;
+  bool parou = estadoControle.compare_exchange_strong(esperado, EstadoControle::Parando);
+  pararMotores();
+  odometriaRegistrarParadaMovimento();
+  return parou;
 }
 
-void checarBotaoBootNoTimer() {
-  static uint8_t contPressionado = 0;
-  static bool esperandoSoltar = false;
+void pararPorFalha(const char* motivo) {
+  if (!pararControle()) return;
+  digitalWrite(PINO_LED_AZUL, HIGH);
+  mqttNotificarInterrupcaoLocal();
+  Serial.printf("[PARADA] %s. Reposicione o robo para uma nova largada.\n", motivo);
+}
 
-  if (digitalRead(PINO_BOOT) == LOW) {
-    if (!esperandoSoltar) {
-      contPressionado++;
-      if (contPressionado >= 15) { // ~150ms pressionado
-        bRodarControle = !bRodarControle;
-        esperandoSoltar = true;
-        if (!bRodarControle) {
-          bAguardandoLargada = false;
-          bParadoPeloBotaoBoot = true;
-          pararMotores();
-        } else {
-          bParadoPeloBotaoBoot = false;
-          bAguardandoLargada = true;
-        }
-      }
-    }
-  } else {
-    contPressionado = 0;
-    esperandoSoltar = false;
+static void checarBotaoBoot() {
+  static uint8_t amostrasPressionado = 0;
+  if (digitalRead(PINO_BOOT) != LOW) {
+    amostrasPressionado = 0;
+    return;
+  }
+
+  if (amostrasPressionado >= 15 || ++amostrasPressionado < 15) return;
+  if (controleRodando()) {
+    if (pararControle()) mqttNotificarInterrupcaoLocal();
+  } else if (!mqttExecucaoAtiva()) {
+    EstadoControle esperado = EstadoControle::Parado;
+    aguardandoLargadaLocal = estadoControle.compare_exchange_strong(esperado, EstadoControle::Rodando);
   }
 }
 
-void callbackTimer1(void) {
-  checarBotaoBootNoTimer();
-  paredes = getSensoresParede(); // Atualiza os sensores a cada 10ms
+void atualizarEntradasControle() {
+  static unsigned long ultimaAmostra = millis() - TS;
+  unsigned long agora = millis();
+  if (agora - ultimaAmostra < TS) return;
+  ultimaAmostra = agora;
 
-  if (bRodarControle && !bAguardandoLargada) {
-    controleVelocidade();
-  } else {
-    pararMotores();
+  paredes = getSensoresParede();
+  checarBotaoBoot();
+  if (controleRodando() && !aguardandoLargadaLocal && sensoresPossivelmenteSaturados()) {
+    pararPorFalha("quatro sensores IR no piso do ADC; confira iluminacao e alimentacao");
+  }
+}
+
+void aguardarControle(unsigned long duracaoMs) {
+  unsigned long inicio = millis();
+  while (controleRodando() && millis() - inicio < duracaoMs) {
+    delay(TS);
+    atualizarEntradasControle();
   }
 }
 
 void setup() {
   Serial.begin(115200);
-  delay(500);
-  Serial.println("=== RATO CEGO - NAVEGACAO CONTINUA POR SENSORES ===");
-
   pinMode(PINO_BOOT, INPUT_PULLUP);
-
+  pinMode(PINO_LED_AZUL, OUTPUT);
   pinMode(FRONTAL_RECEPTOR, INPUT);
   pinMode(TRASEIRO_RECEPTOR, INPUT);
   pinMode(DIREITO_RECEPTOR, INPUT);
   pinMode(ESQUERDO_RECEPTOR, INPUT);
 
   initMotores();
-  initEncoders();
+  ESP32Encoder::useInternalWeakPullResistors = puType::up;
+  encoder_esquerda.attachHalfQuad(C1_ENC_E, C2_ENC_E);
+  encoder_direita.attachHalfQuad(C1_ENC_D, C2_ENC_D);
   initComunicacao();
+  Serial.println("Rato Cego pronto. Inicie pelo MQTT ou pelo botao BOOT.");
+}
 
-  timerControle.attach_ms(TS, callbackTimer1);
-
-  Serial.println("Pronto! Use a interface MQTT ou aperte o botao BOOT para iniciar/pausar.");
+static void iniciarNavegacao() {
+  resetControlador();
+  memset(visitasGiro, 0, sizeof(visitasGiro));
+  digitalWrite(PINO_LED_AZUL, LOW);
+  if (!sensoresPossivelmenteSaturados()) odometriaAjustarOrientacaoLargada(paredes);
 }
 
 void loop() {
-  if (!bRodarControle) {
-    // Notifica o backend APENAS quando o botão BOOT físico parou uma execução ativa
-    if (bParadoPeloBotaoBoot) {
-      bParadoPeloBotaoBoot = false;
-      if (mqttExecucaoAtiva()) {
-        odometriaRegistrarParadaMovimento();
-        if (odometriaObjetivoAlcancado()) {
-          mqttNotificarConclusao(true);
-        } else {
-          mqttNotificarInterrupcaoLocal();
-        }
-      }
+  atualizarEntradasControle();
+  if (estadoControle == EstadoControle::Parando) {
+    pararMotores();
+    odometriaRegistrarParadaMovimento();
+    aguardandoLargadaLocal = false;
+    estadoControle = EstadoControle::Parado;
+  }
+
+  if (mqttConsumirInicioRemoto()) iniciarNavegacao();
+
+  if (aguardandoLargadaLocal) {
+    if (digitalRead(PINO_BOOT) == LOW) {
+      delay(TS);
+      return;
     }
 
-    static unsigned long ultimoPrint = 0;
-    if (millis() - ultimoPrint > 600) {
-      ultimoPrint = millis();
-      DadosEletricos elec = obterDadosEletricos();
-      Serial.printf("[PAUSADO] Sensores -> F:%d | T:%d | E:%d | D:%d | Paredes(E-F-D): %d%d%d | INA219(%s): %.2fV %.0fmA %.2fW\n",
-                    FRONTAL, TRASEIRO, ESQUERDO, DIREITO,
-                    (paredes >> 2) & 1, (paredes >> 1) & 1, paredes & 1,
-                    elec.disponivel ? "OK" : "OFF",
-                    elec.tensaoVolts, elec.correnteMilliAmps, elec.potenciaWatts);
+    aguardarControle(TEMPO_LARGADA_MS);
+    aguardandoLargadaLocal = false;
+    if (controleRodando()) {
+      OdometriaSnapshot pose = odometriaObterSnapshot();
+      odometriaConfigurarExecucao(pose.mazeRows, pose.mazeCols, pose.startPos);
+      iniciarNavegacao();
     }
-    delay(20);
+  }
+
+  if (!controleRodando()) {
+    static unsigned long ultimoPrint = 0;
+    if (millis() - ultimoPrint >= 600) {
+      ultimoPrint = millis();
+      DadosEletricos energia = obterDadosEletricos();
+      Serial.printf("[PAUSADO] IR F:%d T:%d E:%d D:%d, paredes: %02x, saturacao: %d, INA219: %s %.2f V\n",
+                    FRONTAL, TRASEIRO, ESQUERDO, DIREITO, (unsigned)paredes,
+                    sensoresPossivelmenteSaturados(), energia.disponivel ? "OK" : "ESTIMADO", energia.tensaoVolts);
+    }
+    delay(TS);
     return;
   }
 
-  // Novo comando start recebido via MQTT: reseta encoders/controlador imediatamente
-  if (mqttConsumirInicioRemoto()) {
-    resetControlador();
-    odometriaAjustarOrientacaoLargada(paredes);
+  if (sensoresNoPisoADC()) {
+    delay(TS);
+    return;
   }
 
-  // Aguarda soltar o botão BOOT e dá tempo de tirar a mão de cima dos sensores
-  if (bAguardandoLargada) {
-    pararMotores();
-
-    while (digitalRead(PINO_BOOT) == LOW && bRodarControle) {
-      delay(10);
-    }
-
-    Serial.printf(">>> Iniciando em %d ms... tire a mao!\n", TEMPO_LARGADA_MS);
-    unsigned long inicio = millis();
-    while (millis() - inicio < TEMPO_LARGADA_MS) {
-      if (!bRodarControle) return;
-      delay(10);
-    }
-
-    resetControlador();
-    OdometriaSnapshot snapAtual = odometriaObterSnapshot(false);
-    odometriaConfigurarExecucao(snapAtual.mazeRows, snapAtual.mazeCols, snapAtual.startPos);
-    odometriaAjustarOrientacaoLargada(paredes);
-    bAguardandoLargada = false;
-    delay(30);
-
-    Serial.printf(">>> LARGADA! Sensores -> F:%d | T:%d | E:%d | D:%d | Paredes(E-F-D): %d%d%d\n",
-                  FRONTAL, TRASEIRO, ESQUERDO, DIREITO,
-                  (paredes >> 2) & 1, (paredes >> 1) & 1, paredes & 1);
+  OdometriaSnapshot pose = odometriaObterSnapshot();
+  if (pose.goalReached) {
+    if (pararControle()) mqttNotificarConclusao(true);
+    return;
   }
 
-  uint8_t estadoParedes = paredes;
+  bool frente = paredes & PAREDE_FRENTE;
+  bool direita = paredes & PAREDE_DIREITA;
+  bool esquerda = paredes & PAREDE_ESQUERDA;
 
-  Serial.printf("Paredes (E-F-D): %d%d%d\n",
-                (estadoParedes >> 2) & 1, (estadoParedes >> 1) & 1, estadoParedes & 1);
-
-  // MÁQUINA DE ESTADOS - SEGUIDOR DE PAREDE DIREITA CONTÍNUO
-  switch (estadoParedes) {
-    case 0b001: // Parede na direita (e frente livre)
-    case 0b101: // Corredor (paredes nos dois lados e frente livre)
-      FRENTE_ATE_EVENTO();
-      break;
-
-    case 0b000: // Cruzamento aberto -> Vira à direita SEM ré
-    case 0b100: // Sem parede frontal fechando o canto -> Vira à direita SEM ré
-    case 0b010: // Entroncamento em T (sem parede atrás após girar) -> Vira à direita SEM ré
-      curva(-90, false);
-      break;
-
-    case 0b110: // Canto fechado (parede atrás + esquerda garantidas) -> Vira à direita COM ré
-      curva(-90, true);
-      break;
-
-    case 0b011: // Canto fechado (parede atrás + direita garantidas) -> Vira à esquerda COM ré
-      curva(90, true);
-      break;
-
-    case 0b111: // Beco sem saída (parede atrás + duas laterais garantidas) -> Avança, gira 180° e alinha
-      pararMotores();
-      delay(200);
-      giro180();
-      delay(30);
-      FRENTE_ATE_EVENTO();
-      break;
+  if (!frente && direita) {
+    FRENTE_ATE_EVENTO();
+  } else {
+    uint8_t& visitas = visitasGiro[pose.row][pose.col][pose.heading];
+    if (visitas >= MAX_VISITAS_MESMA_POSE) {
+      pararPorFalha("decisao de giro repetida na mesma celula e orientacao estimadas");
+    } else {
+      ++visitas;
+      if (!direita) curva(-90, frente && esquerda);
+      else if (!esquerda) curva(90, true);
+      else giro180();
+    }
   }
 }

@@ -2,28 +2,19 @@
 #include "config_mqtt.h"
 #include "controlador.h"
 
-extern volatile uint8_t paredes;
+#include "sensores.h"
 
 static portMUX_TYPE odometriaMux = portMUX_INITIALIZER_UNLOCKED;
 
-// =============================================================================
-// CALIBRAÇÃO FÍSICA DOS ENCODERS (HalfQuad vs FullQuad)
-// Em ratocego.ino os encoders operam em attachHalfQuad (2x), enquanto
-// CNT_POR_1000MM = 4341 em controlador.h foi dimensionado para FullQuad (4x).
-// Na prática (validado nos logs de telemetria em corredor reto de 3 células),
-// cada célula física de 165 mm (16,5 cm) gera ~72 unidades em distancia_mm.
-// =============================================================================
-static const int32_t PASSO_CELULA_ENC_MM = 72;
-static const int32_t LIMIAR_CONSOLIDAR_CELULA_GIRO_MM = 36; // Meia célula física (8,25 cm)
-static const float   ESCALA_DISTANCIA_REAL = 165.0f / 72.0f; // Converte distancia_mm -> mm reais
+static constexpr int32_t MEIA_CELULA_ENCODER = PASSO_CELULA_ENCODER / 2;
+static constexpr float METROS_POR_UNIDADE = COMPRIMENTO_CELULA_MM / PASSO_CELULA_ENCODER / 1000.0f;
+static constexpr int32_t AVANCO_PIVO_ENCODER = 30;
 
 static int g_mazeRows = 4;
 static int g_mazeCols = 4;
 static StartPosition g_startPos = START_BOTTOM_LEFT;
 static int g_row = 3;
 static int g_col = 0;
-static int g_prevRow = 3;
-static int g_prevCol = 0;
 static int g_goalRow = 0;
 static int g_goalCol = 3;
 static Heading g_heading = HEADING_NORTH;
@@ -35,12 +26,8 @@ static bool g_poseAlterada = false;
 
 // Estado interno do trecho translacional atual
 static int32_t g_ultimoDistMovMm = 0;
-static int32_t g_proximaCompensacaoRecuoMm = 0;
-static int32_t g_compensacaoPendenteMm = 0;
-static int32_t g_acumuladoCelulaMm = 0;
-static int32_t g_avancoDesdeUltimoGiroMm = 0;
-static int g_celulasDesdeUltimoGiro = 0;
-static bool g_houveRecuoDesatolamento = false;
+// Posição longitudinal estimada em relação ao centro da célula atual.
+static int32_t g_posicaoNaCelula = 0;
 static unsigned long g_ultimoTempoVelMs = 0;
 static int32_t g_distVelRefMm = 0;
 
@@ -61,51 +48,38 @@ static void calcularVizinho(int row, int col, Heading h, int& outRow, int& outCo
   }
 }
 
-static bool passoDentroDoGrid(int row, int col, Heading h) {
-  int nr = row, nc = col;
-  calcularVizinho(row, col, h, nr, nc);
-  return (nr >= 0 && nr < g_mazeRows && nc >= 0 && nc < g_mazeCols);
+static bool cruzarLimiteCelulaLocked(Heading direcao) {
+  int row, col;
+  calcularVizinho(g_row, g_col, direcao, row, col);
+  if (row < 0 || row >= g_mazeRows || col < 0 || col >= g_mazeCols) return false;
+
+  g_row = row;
+  g_col = col;
+  g_poseAlterada = true;
+  g_goalReached = g_row == g_goalRow && g_col == g_goalCol;
+  return true;
 }
 
-static void avancarUmaCelulaLocked(void) {
-  if (!passoDentroDoGrid(g_row, g_col, g_heading)) {
-    g_acumuladoCelulaMm = 0;
-    return;
-  }
+static void deslocarLocked(int32_t delta) {
+  if (g_goalReached) return;
 
-  int nextRow = g_row;
-  int nextCol = g_col;
-  calcularVizinho(g_row, g_col, g_heading, nextRow, nextCol);
-
-  if (nextRow != g_row || nextCol != g_col) {
-    g_prevRow = g_row;
-    g_prevCol = g_col;
-    g_row = nextRow;
-    g_col = nextCol;
-    g_celulasDesdeUltimoGiro++;
-    g_poseAlterada = true;
-
-    if (g_row == g_goalRow && g_col == g_goalCol) {
-      g_goalReached = true;
+  g_posicaoNaCelula += delta;
+  while (g_posicaoNaCelula >= MEIA_CELULA_ENCODER && !g_goalReached) {
+    if (!cruzarLimiteCelulaLocked(g_heading)) {
+      g_posicaoNaCelula = MEIA_CELULA_ENCODER - 1;
+      return;
     }
+    g_posicaoNaCelula -= PASSO_CELULA_ENCODER;
   }
-}
 
-// Marco (parada na parede frontal, fim de borda, pré-curva): o robô está, por construção,
-// no centro de uma célula. Arredonda o acumulado para a célula inteira mais próxima
-// (limiar único de meia célula) e descarta o resto, impedindo que o drift acumule.
-static int consolidarCelulasLocked(void) {
-  int n = (int)((g_acumuladoCelulaMm + LIMIAR_CONSOLIDAR_CELULA_GIRO_MM) / PASSO_CELULA_ENC_MM);
-  for (int i = 0; i < n && !g_goalReached; i++) {
-    avancarUmaCelulaLocked();
+  Heading oposto = static_cast<Heading>((g_heading + 2) % 4);
+  while (g_posicaoNaCelula < -MEIA_CELULA_ENCODER && !g_goalReached) {
+    if (!cruzarLimiteCelulaLocked(oposto)) {
+      g_posicaoNaCelula = -MEIA_CELULA_ENCODER;
+      return;
+    }
+    g_posicaoNaCelula += PASSO_CELULA_ENCODER;
   }
-  g_acumuladoCelulaMm = 0;
-  return n;
-}
-
-static void logMarco(const char* marco, int32_t acum, int n, int row, int col, Heading h) {
-  Serial.printf("[ODOM] marco=%s acum=%d -> +%d celula(s) -> (%d,%d) %s\n",
-                marco, (int)acum, n, row, col, headingToString(h));
 }
 
 static void aplicarRotacaoHeadingLocked(int16_t graus) {
@@ -145,8 +119,6 @@ void odometriaConfigurarExecucao(int rows, int cols, StartPosition startPos) {
     g_goalCol = c - 1;
     g_heading = HEADING_EAST;
   }
-  g_prevRow = g_row;
-  g_prevCol = g_col;
 
   g_distanceMeters = 0.0f;
   g_speedMetersPerSec = 0.0f;
@@ -154,21 +126,16 @@ void odometriaConfigurarExecucao(int rows, int cols, StartPosition startPos) {
   g_poseAlterada = true;
 
   g_ultimoDistMovMm = 0;
-  g_proximaCompensacaoRecuoMm = 0;
-  g_compensacaoPendenteMm = 0;
-  g_acumuladoCelulaMm = 0;
-  g_avancoDesdeUltimoGiroMm = PASSO_CELULA_ENC_MM;
-  g_celulasDesdeUltimoGiro = 0;
-  g_houveRecuoDesatolamento = false;
+  g_posicaoNaCelula = 0;
   g_ultimoTempoVelMs = millis();
   g_distVelRefMm = 0;
   portEXIT_CRITICAL(&odometriaMux);
 }
 
 void odometriaAjustarOrientacaoLargada(uint8_t paredesIniciais) {
-  bool temEsq    = (paredesIniciais & 0b100) != 0;
-  bool temFrente = (paredesIniciais & 0b010) != 0;
-  bool temDir    = (paredesIniciais & 0b001) != 0;
+  bool temEsq    = (paredesIniciais & PAREDE_ESQUERDA) != 0;
+  bool temFrente = (paredesIniciais & PAREDE_FRENTE) != 0;
+  bool temDir    = (paredesIniciais & PAREDE_DIREITA) != 0;
 
   portENTER_CRITICAL(&odometriaMux);
   if (!temFrente) {
@@ -187,151 +154,61 @@ void odometriaAjustarOrientacaoLargada(uint8_t paredesIniciais) {
   portEXIT_CRITICAL(&odometriaMux);
 }
 
-void odometriaDefinirCompensacaoRecuo(int32_t compensacaoRecuoMm) {
-  (void)compensacaoRecuoMm;
+void odometriaRegistrarRecuo(int32_t recuo) {
+  if (recuo <= 0) return;
   portENTER_CRITICAL(&odometriaMux);
-  // Quando há alinhamento de ré na parede traseira após a curva, o recuo desfaz
-  // o avanço longitudinal ganho pelo pivô de uma roda (curvaPivot), portanto zera o acumulado.
-  g_acumuladoCelulaMm = 0;
-  g_proximaCompensacaoRecuoMm = 0;
-  g_compensacaoPendenteMm = 0;
+  deslocarLocked(-recuo);
+  g_distanceMeters += recuo * METROS_POR_UNIDADE;
   portEXIT_CRITICAL(&odometriaMux);
 }
 
-void odometriaRegistrarRecuo(int32_t recuoMm) {
-  if (recuoMm <= 0) return;
-  portENTER_CRITICAL(&odometriaMux);
-  // Desconta no máximo 10 unidades por recuo de desatolamento para não zerar o avanço
-  // acumulado caso o robô raspe na parede lateral ao longo de um corredor comprido.
-  int32_t desconto = (recuoMm > 10) ? 10 : recuoMm;
-  if (g_acumuladoCelulaMm > desconto) {
-    g_acumuladoCelulaMm -= desconto;
-  } else {
-    g_acumuladoCelulaMm = 0;
-  }
-  g_houveRecuoDesatolamento = true;
-  portEXIT_CRITICAL(&odometriaMux);
-}
-
-void odometriaIniciarMovimentoFrente(void) {
+void odometriaIniciarMovimentoFrente() {
   portENTER_CRITICAL(&odometriaMux);
   g_ultimoDistMovMm = 0;
-  g_compensacaoPendenteMm = g_proximaCompensacaoRecuoMm;
-  g_proximaCompensacaoRecuoMm = 0;
   g_ultimoTempoVelMs = millis();
   g_distVelRefMm = 0;
   portEXIT_CRITICAL(&odometriaMux);
 }
 
-void odometriaAtualizarAvanco(int32_t distanciaMovimentoMm) {
-  if (distanciaMovimentoMm < 0) return;
-
-  unsigned long agoraMs = millis();
-
+void odometriaAtualizarAvanco(int32_t distanciaMovimento) {
+  unsigned long agora = millis();
   portENTER_CRITICAL(&odometriaMux);
-  int32_t deltaMm = distanciaMovimentoMm - g_ultimoDistMovMm;
-  if (deltaMm > 0) {
-    g_ultimoDistMovMm = distanciaMovimentoMm;
-
-    // Desconta primeiro eventual recuo de alinhamento na parede traseira
-    int32_t deltaLiquidoMm = deltaMm;
-    if (g_compensacaoPendenteMm > 0) {
-      if (deltaLiquidoMm <= g_compensacaoPendenteMm) {
-        g_compensacaoPendenteMm -= deltaLiquidoMm;
-        deltaLiquidoMm = 0;
-      } else {
-        deltaLiquidoMm -= g_compensacaoPendenteMm;
-        g_compensacaoPendenteMm = 0;
-      }
-    }
-
-    if (deltaLiquidoMm > 0) {
-      // Converte unidades do encoder (HalfQuad) para metros reais percorridos (1 célula = 72 unid = 0,165 m)
-      float deltaRealMm = (float)deltaLiquidoMm * ESCALA_DISTANCIA_REAL;
-      g_distanceMeters += deltaRealMm / 1000.0f;
-
-      g_acumuladoCelulaMm += deltaLiquidoMm;
-      g_avancoDesdeUltimoGiroMm += deltaLiquidoMm;
-
-      if (g_avancoDesdeUltimoGiroMm >= LIMIAR_CONSOLIDAR_CELULA_GIRO_MM) {
-        g_houveRecuoDesatolamento = false;
-      }
-
-      // Avança 1 célula a cada PASSO_CELULA_ENC_MM (72 unidades = 16,5 cm físicos)
-      while (g_acumuladoCelulaMm >= PASSO_CELULA_ENC_MM) {
-        g_acumuladoCelulaMm -= PASSO_CELULA_ENC_MM;
-        avancarUmaCelulaLocked();
-        if (g_goalReached) {
-          g_acumuladoCelulaMm = 0;
-          break;
-        }
-      }
-    }
+  int32_t delta = distanciaMovimento - g_ultimoDistMovMm;
+  if (delta > 0) {
+    g_ultimoDistMovMm = distanciaMovimento;
+    deslocarLocked(delta);
+    g_distanceMeters += delta * METROS_POR_UNIDADE;
   }
 
-  unsigned long dtMs = agoraMs - g_ultimoTempoVelMs;
+  unsigned long dtMs = agora - g_ultimoTempoVelMs;
   if (dtMs >= 100) {
-    int32_t dDistMm = distanciaMovimentoMm - g_distVelRefMm;
-    float velInst = (dDistMm > 0) ? (((float)dDistMm * ESCALA_DISTANCIA_REAL) / (float)dtMs) : 0.0f;
-    g_speedMetersPerSec = 0.6f * velInst + 0.4f * g_speedMetersPerSec;
-    g_ultimoTempoVelMs = agoraMs;
-    g_distVelRefMm = distanciaMovimentoMm;
+    float velocidade = (g_ultimoDistMovMm - g_distVelRefMm) * METROS_POR_UNIDADE * 1000.0f / dtMs;
+    g_speedMetersPerSec = 0.6f * velocidade + 0.4f * g_speedMetersPerSec;
+    g_ultimoTempoVelMs = agora;
+    g_distVelRefMm = g_ultimoDistMovMm;
   }
   portEXIT_CRITICAL(&odometriaMux);
 }
 
-void odometriaRegistrarParadaMovimento(void) {
+void odometriaRegistrarParadaMovimento() {
   portENTER_CRITICAL(&odometriaMux);
-  g_speedMetersPerSec = g_speedMetersPerSec * 0.85f;
+  g_speedMetersPerSec = 0.0f;
   portEXIT_CRITICAL(&odometriaMux);
-}
-
-void odometriaConcluirTrechoReto(bool garantirAvancoPosCurva) {
-  portENTER_CRITICAL(&odometriaMux);
-  g_speedMetersPerSec = g_speedMetersPerSec * 0.85f;
-  int32_t acum = g_acumuladoCelulaMm;
-  int n = consolidarCelulasLocked();
-  if (garantirAvancoPosCurva && g_celulasDesdeUltimoGiro == 0 && !g_goalReached) {
-    avancarUmaCelulaLocked();
-    n += 1;
-  }
-  int row = g_row, col = g_col;
-  Heading h = g_heading;
-  portEXIT_CRITICAL(&odometriaMux);
-  logMarco(garantirAvancoPosCurva ? "fim_curva" : "fim_reta", acum, n, row, col, h);
 }
 
 void odometriaAplicarGiro(int16_t graus) {
-  bool giro180Explicito = (graus == 180 || graus == -180);
-
   portENTER_CRITICAL(&odometriaMux);
-  // Marco pré-curva: consolida a célula em que o robô está antes de virar.
-  // O giro só chega aqui se o controlador o confirmou pelos encoders (curvaPivot/giro180),
-  // então a rotação do heading é sempre aplicada.
-  int32_t acum = g_acumuladoCelulaMm;
-  int n = consolidarCelulasLocked();
-  int rowAntes = g_row, colAntes = g_col;
-
-  aplicarRotacaoHeadingLocked(graus);
-
-  if (g_speedMetersPerSec < 0.10f) {
-    g_speedMetersPerSec = 0.14f;
+  if (!g_goalReached) {
+    aplicarRotacaoHeadingLocked(graus);
+    if (graus == 180 || graus == -180) {
+      g_posicaoNaCelula = -g_posicaoNaCelula;
+    } else {
+      // O pivô em uma roda desloca o centro do chassi na nova direção.
+      g_posicaoNaCelula = AVANCO_PIVO_ENCODER;
+    }
+    g_poseAlterada = true;
   }
-
-  // Em curvaPivot de 90° (1 roda parada e 1 roda avançando), o centro do robô já se desloca
-  // ~7 cm (~30 unidades de encoder) para frente na nova direção durante o próprio giro.
-  // Se NÃO houver ré (alinharAtras == false), esses 30 permanecem acumulados para que mesmo um
-  // avanço curto (>= 5 unidades) até a parede frontal da nova célula consolide a célula (>= 35),
-  // enquanto o avanço máximo de 76 unidades soma 30 + 76 = 106 (1 célula de 72 + sobra 34 < 35).
-  // Se HOUVER ré (alinharAtras == true), odometriaDefinirCompensacaoRecuo zera esse valor.
-  g_acumuladoCelulaMm = giro180Explicito ? 0 : 30;
-  g_avancoDesdeUltimoGiroMm = 0;
-  g_celulasDesdeUltimoGiro = 0;
-  g_houveRecuoDesatolamento = false;
-  g_poseAlterada = true;
-  Heading h = g_heading;
   portEXIT_CRITICAL(&odometriaMux);
-  logMarco("pre_curva", acum, n, rowAntes, colAntes, h);
 }
 
 bool odometriaObjetivoAlcancado(void) {

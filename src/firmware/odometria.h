@@ -38,29 +38,16 @@ void odometriaConfigurarExecucao(int rows, int cols, StartPosition startPos);
 // indiquem que o robô foi posicionado apontando para NORTH no canto inicial
 void odometriaAjustarOrientacaoLargada(uint8_t paredesIniciais);
 
-// Registra uma compensação de recuo (ex.: alinhamento de ré na parede traseira)
-// para que o avanço seguinte não duplique a distância já percorrida
-void odometriaDefinirCompensacaoRecuo(int32_t compensacaoRecuoMm);
+// Registra recuo medido nas mesmas unidades HalfQuad do avanço.
+void odometriaRegistrarRecuo(int32_t recuo);
 
-// Subtrai uma fração limitada do acumulador de célula após manobra de desatolamento (RE)
-void odometriaRegistrarRecuo(int32_t recuoMm);
+// Reinicia a referência do encoder a cada novo comando de avanço.
+void odometriaIniciarMovimentoFrente();
 
-// Notifica início de um novo comando de avanço retilíneo (após resetControlador)
-void odometriaIniciarMovimentoFrente(void);
+void odometriaAtualizarAvanco(int32_t distanciaMovimento);
+void odometriaRegistrarParadaMovimento();
 
-// Atualiza o progresso linear durante FRENTE / FRENTE_ATE_EVENTO a partir de distancia_mm
-void odometriaAtualizarAvanco(int32_t distanciaMovimentoMm);
-
-// Notifica parada do movimento translacional (ex.: em travamento)
-void odometriaRegistrarParadaMovimento(void);
-
-// Consolida imediatamente a célula final ao término normal de FRENTE / FRENTE_ATE_EVENTO
-// (antes da pausa de 1500 ms da curva) caso o acumulado residual seja >= meia célula (36 unid).
-// Quando garantirAvancoPosCurva == true (saída de curva confirmada por abertura à direita),
-// assegura ao menos +1 célula desde o último giro sem risco de contagem dupla.
-void odometriaConcluirTrechoReto(bool garantirAvancoPosCurva = false);
-
-// Atualiza a orientação após curvaPivot(graus) ou giro180()
+// Atualiza a orientação após o controlador confirmar o giro pelos encoders.
 void odometriaAplicarGiro(int16_t graus);
 
 // Verifica se a célula objetivo do labirinto foi alcançada

@@ -20,7 +20,7 @@ void initWiFi(void);
 // Consulta se existe uma execução iniciada via MQTT em andamento.
 bool mqttExecucaoAtiva(void);
 
-// Consome a flag indicando que um novo comando start MQTT acabou de iniciar a execução (para resetar controlador).
+// Autoriza a navegação no loop após a confirmação do start MQTT.
 bool mqttConsumirInicioRemoto(void);
 
 // Notifica o backend que o robô concluiu o labirinto (chegou à célula diagonalmente oposta ou falhou).

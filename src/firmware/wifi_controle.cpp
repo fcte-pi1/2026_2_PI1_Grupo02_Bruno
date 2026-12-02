@@ -2,7 +2,6 @@
 #include "config_mqtt.h"
 #include "odometria.h"
 #include "controlador.h"
-#include "motores.h"
 
 #include <WiFi.h>
 #include <Wire.h>
@@ -50,12 +49,6 @@ static unsigned long g_ultimaTentativaWifiMs = 0;
 static unsigned long g_ultimaTentativaMqttMs = 0;
 static unsigned long g_ultimaLeituraInaMs = 0;
 static unsigned long g_ultimaTelemetriaMs = 0;
-
-// Declaração externa das flags de controle do ratocego.ino
-extern volatile bool bRodarControle;
-extern volatile bool bAguardandoLargada;
-extern volatile bool bParadoPeloBotaoBoot;
-extern volatile uint8_t paredes;
 
 // =============================================================================
 // UTILITÁRIOS DE DATA/HORA UTC (ISO-8601 estritamente crescente)
@@ -263,7 +256,7 @@ static void lerINA219Periodicamente(void) {
   // caso o módulo INA219 físico esteja desconectado ou sem resposta no barramento I2C
   if (!ina219Disponivel || v <= 0.5f) {
     OdometriaSnapshot snap = odometriaObterSnapshot(false);
-    bool emMovimento = bRodarControle && !bAguardandoLargada;
+    bool emMovimento = controleRodando();
     float descargaAcumuladaV = fminf(0.35f, snap.distanceMeters * 0.015f);
     float oscilacao = 0.02f * sinf((float)agora * 0.003f);
 
@@ -318,7 +311,7 @@ static bool publicarJsonMqtt(const char* sufixoTopico, const char* payload) {
   return ok;
 }
 
-static void publicarRunStarted(uint64_t runId, const OdometriaSnapshot& snap) {
+static bool publicarRunStarted(uint64_t runId, const OdometriaSnapshot& snap) {
   uint64_t tsMs = proximoTimestampEpochMs();
   char tsIso[32];
   formatarEpochMsIso8601(tsMs, tsIso, sizeof(tsIso));
@@ -340,14 +333,16 @@ static void publicarRunStarted(uint64_t runId, const OdometriaSnapshot& snap) {
 
   char sufixo[64];
   snprintf(sufixo, sizeof(sufixo), "runs/%llu/started", (unsigned long long)runId);
-  if (publicarJsonMqtt(sufixo, buffer)) {
+  bool publicado = publicarJsonMqtt(sufixo, buffer);
+  if (publicado) {
     Serial.printf("[MQTT] run.started publicado (runId=%llu, %dx%d, inicio=%s)\n",
                   (unsigned long long)runId, snap.mazeRows, snap.mazeCols,
                   startPositionToString(snap.startPos));
   }
+  return publicado;
 }
 
-static void publicarAmostraTelemetria(uint64_t runId, const OdometriaSnapshot& snap) {
+static bool publicarAmostraTelemetria(uint64_t runId, const OdometriaSnapshot& snap) {
   uint64_t tsMs = proximoTimestampEpochMs();
   char tsIso[32];
   formatarEpochMsIso8601(tsMs, tsIso, sizeof(tsIso));
@@ -383,10 +378,10 @@ static void publicarAmostraTelemetria(uint64_t runId, const OdometriaSnapshot& s
 
   char sufixo[64];
   snprintf(sufixo, sizeof(sufixo), "runs/%llu/telemetry", (unsigned long long)runId);
-  publicarJsonMqtt(sufixo, buffer);
+  return publicarJsonMqtt(sufixo, buffer);
 }
 
-static void publicarRunFinished(uint64_t runId, bool desafioConcluido) {
+static bool publicarRunFinished(uint64_t runId, bool desafioConcluido) {
   uint64_t tsMs = proximoTimestampEpochMs();
   char tsIso[32];
   formatarEpochMsIso8601(tsMs, tsIso, sizeof(tsIso));
@@ -407,13 +402,15 @@ static void publicarRunFinished(uint64_t runId, bool desafioConcluido) {
 
   char sufixo[64];
   snprintf(sufixo, sizeof(sufixo), "runs/%llu/finished", (unsigned long long)runId);
-  if (publicarJsonMqtt(sufixo, buffer)) {
+  bool publicado = publicarJsonMqtt(sufixo, buffer);
+  if (publicado) {
     Serial.printf("[MQTT] run.finished publicado (runId=%llu, challengeCompleted=%s)\n",
                   (unsigned long long)runId, desafioConcluido ? "true" : "false");
   }
+  return publicado;
 }
 
-static void publicarRunInterrupted(uint64_t runId) {
+static bool publicarRunInterrupted(uint64_t runId) {
   uint64_t tsMs = proximoTimestampEpochMs();
   char tsIso[32];
   formatarEpochMsIso8601(tsMs, tsIso, sizeof(tsIso));
@@ -432,9 +429,11 @@ static void publicarRunInterrupted(uint64_t runId) {
 
   char sufixo[64];
   snprintf(sufixo, sizeof(sufixo), "runs/%llu/interrupted", (unsigned long long)runId);
-  if (publicarJsonMqtt(sufixo, buffer)) {
+  bool publicado = publicarJsonMqtt(sufixo, buffer);
+  if (publicado) {
     Serial.printf("[MQTT] run.interrupted publicado (runId=%llu)\n", (unsigned long long)runId);
   }
+  return publicado;
 }
 
 // =============================================================================
@@ -485,19 +484,13 @@ static void processarComandoStart(const byte* payload, unsigned int length) {
     return;
   }
 
-  if (g_execucaoMqttAtiva && g_runIdAtual == runId) {
-    Serial.printf("[MQTT] Comando start duplicado ignorado para runId=%llu\n", (unsigned long long)runId);
+  EstadoControle esperado = EstadoControle::Parado;
+  if (mqttExecucaoAtiva() || !estadoControle.compare_exchange_strong(esperado, EstadoControle::Preparando)) {
+    Serial.printf("[MQTT] Start ignorado durante outra execucao (runId=%llu)\n", (unsigned long long)runId);
     return;
   }
 
-  const char* tsStr = doc["timestamp"] | "";
-  sincronizarRelogioComIso(tsStr);
-
-  // Para qualquer movimento prévio antes de configurar a nova execução
-  bParadoPeloBotaoBoot = false;
-  bRodarControle = false;
-  bAguardandoLargada = false;
-  pararMotores();
+  sincronizarRelogioComIso(doc["timestamp"] | "");
 
   // Compatível tanto com mazeRows/mazeColumns (1..18) quanto com o mazeType legado
   int rows = doc["mazeRows"] | 0;
@@ -508,30 +501,20 @@ static void processarComandoStart(const byte* payload, unsigned int length) {
 
   StartPosition startPos = resolverPosicaoInicial(doc["startPosition"] | "bottom_left");
 
-  // Configura odometria e prepara nova execução
   odometriaConfigurarExecucao(rows, cols, startPos);
-  odometriaAjustarOrientacaoLargada(paredes);
+  OdometriaSnapshot snap = odometriaObterSnapshot();
+  if (!publicarRunStarted(runId, snap)) {
+    estadoControle = EstadoControle::Parado;
+    return;
+  }
 
   portENTER_CRITICAL(&commMux);
   g_runIdAtual = runId;
   g_sequenciaTelemetria = 0;
   g_execucaoMqttAtiva = true;
   g_inicioRemotoPendente = true;
-  g_finalizacaoPendente = false;
-  g_interrupcaoLocalPendente = false;
-  portEXIT_CRITICAL(&commMux);
-
-  OdometriaSnapshot snap = odometriaObterSnapshot(true);
-
-  // Confirma início imediatamente (< 5 s exigidos pelo backend) e envia amostra inicial
-  publicarRunStarted(runId, snap);
-  publicarAmostraTelemetria(runId, snap);
   g_ultimaTelemetriaMs = millis();
-
-  // Libera o controle de navegação no Core 1 (sem exigir soltar botão BOOT)
-  bParadoPeloBotaoBoot = false;
-  bAguardandoLargada = false;
-  bRodarControle = true;
+  portEXIT_CRITICAL(&commMux);
 
   Serial.printf("[MQTT] Execucao iniciada! runId=%llu | Labirinto=%dx%d | Inicio=%s (%d,%d) -> Alvo=(%d,%d)\n",
                 (unsigned long long)runId, snap.mazeRows, snap.mazeCols,
@@ -552,31 +535,21 @@ static void processarComandoInterrupt(const byte* payload, unsigned int length) 
     return;
   }
 
-  uint64_t runId = doc["runId"] | g_runIdAtual;
-  const char* tsStr = doc["timestamp"] | "";
-  sincronizarRelogioComIso(tsStr);
-
-  // Para os motores imediatamente
-  bRodarControle = false;
-  bAguardandoLargada = false;
-  pararMotores();
-  odometriaRegistrarParadaMovimento();
-
-  bool tinhaRunAtiva;
-  uint64_t idParaPublicar;
+  uint64_t runId = doc["runId"] | 0ULL;
   portENTER_CRITICAL(&commMux);
-  tinhaRunAtiva = g_execucaoMqttAtiva;
-  idParaPublicar = (runId > 0) ? runId : g_runIdAtual;
-  g_execucaoMqttAtiva = false;
-  g_inicioRemotoPendente = false;
-  g_finalizacaoPendente = false;
-  g_interrupcaoLocalPendente = false;
+  bool interromper = g_execucaoMqttAtiva && (runId == 0 || g_runIdAtual == runId);
+  if (interromper) {
+    estadoControle = EstadoControle::Parando;
+    g_inicioRemotoPendente = false;
+    g_finalizacaoPendente = false;
+    g_interrupcaoLocalPendente = true;
+  }
   portEXIT_CRITICAL(&commMux);
 
-  if (idParaPublicar > 0 && (tinhaRunAtiva || runId > 0)) {
-    publicarRunInterrupted(idParaPublicar);
+  if (interromper) {
+    sincronizarRelogioComIso(doc["timestamp"] | "");
+    Serial.println("[MQTT] Parada remota solicitada.");
   }
-  Serial.printf("[MQTT] Parada/interrupcao executada (runId=%llu)\n", (unsigned long long)idParaPublicar);
 }
 
 static void callbackMqtt(char* topic, byte* payload, unsigned int length) {
@@ -646,30 +619,35 @@ static void processarEventosPendentesPublicacao(void) {
   if (g_finalizacaoPendente) {
     publicarFim = true;
     desafioOk = g_desafioConcluidoPendente;
-    g_finalizacaoPendente = false;
-    g_execucaoMqttAtiva = false;
   } else if (g_interrupcaoLocalPendente) {
     publicarInterrupcao = true;
-    g_interrupcaoLocalPendente = false;
-    g_execucaoMqttAtiva = false;
   }
   portEXIT_CRITICAL(&commMux);
 
-  if (publicarFim && runId > 0) {
-    // Publica a amostra final na célula objetivo antes de encerrar a execução
-    OdometriaSnapshot snap = odometriaObterSnapshot(true);
-    publicarAmostraTelemetria(runId, snap);
-    publicarRunFinished(runId, desafioOk);
-    return;
-  }
+  if (runId == 0) return;
+  if (publicarFim || publicarInterrupcao) {
+    if (estadoControle != EstadoControle::Parado) return;
 
-  if (publicarInterrupcao && runId > 0) {
-    publicarRunInterrupted(runId);
+    bool publicado;
+    if (publicarFim) {
+      OdometriaSnapshot snap = odometriaObterSnapshot(true);
+      if (!publicarAmostraTelemetria(runId, snap)) return;
+      publicado = publicarRunFinished(runId, desafioOk);
+    } else {
+      publicado = publicarRunInterrupted(runId);
+    }
+    if (publicado) {
+      portENTER_CRITICAL(&commMux);
+      g_finalizacaoPendente = false;
+      g_interrupcaoLocalPendente = false;
+      g_execucaoMqttAtiva = false;
+      portEXIT_CRITICAL(&commMux);
+    }
     return;
   }
 
   // Publicação de telemetria periódica ou imediata quando mudar de célula/orientação
-  if (g_execucaoMqttAtiva && runId > 0 && mqttClient.connected()) {
+  if (g_execucaoMqttAtiva && controleRodando() && mqttClient.connected()) {
     unsigned long agora = millis();
     OdometriaSnapshot snap = odometriaObterSnapshot(false);
     if (snap.poseAlterada || (agora - g_ultimaTelemetriaMs >= TELEMETRY_INTERVAL_MS)) {
@@ -752,7 +730,9 @@ bool mqttExecucaoAtiva(void) {
 bool mqttConsumirInicioRemoto(void) {
   bool pendente;
   portENTER_CRITICAL(&commMux);
-  pendente = g_inicioRemotoPendente;
+  EstadoControle esperado = EstadoControle::Preparando;
+  pendente = g_inicioRemotoPendente &&
+             estadoControle.compare_exchange_strong(esperado, EstadoControle::Rodando);
   g_inicioRemotoPendente = false;
   portEXIT_CRITICAL(&commMux);
   return pendente;
