@@ -22,15 +22,22 @@ static Heading g_heading = HEADING_NORTH;
 static float g_distanceMeters = 0.0f;
 static float g_speedMetersPerSec = 0.0f;
 static bool g_goalReached = false;
-static bool g_poseAlterada = false;
+static constexpr size_t CAPACIDADE_FILA = 128;
+// Uma atualização pode atravessar até MAZE_MAX_DIM - 1 divisas antes da próxima verificação.
+static constexpr size_t LIMITE_FILA = CAPACIDADE_FILA - 2 * MAZE_MAX_DIM - 4;
+static OdometriaSnapshot g_transicoes[CAPACIDADE_FILA];
+static size_t g_inicioFila = 0;
+static size_t g_tamanhoFila = 0;
+static bool g_registrarTransicoes = false;
+static bool g_filaExcedeu = false;
 
 // Estado interno do trecho translacional atual
-static int32_t g_ultimoDistMovMm = 0;
+static int32_t g_ultimoDeslocamento = 0;
 // Coordenadas do centro do robô nos eixos fixos da grade, em unidades do encoder.
 static int32_t g_posicaoLinha = g_row * PASSO_CELULA_ENCODER;
 static int32_t g_posicaoColuna = g_col * PASSO_CELULA_ENCODER;
 static unsigned long g_ultimoTempoVelMs = 0;
-static int32_t g_distVelRefMm = 0;
+static float g_distVelRefMetros = 0.0f;
 
 static int clampDim(int valor) {
   if (valor < MAZE_MIN_DIM) return MAZE_MIN_DIM;
@@ -38,8 +45,25 @@ static int clampDim(int valor) {
   return valor;
 }
 
-static void deslocarLocked(Heading direcao, int32_t delta) {
-  if (delta == 0 || g_goalReached) return;
+static OdometriaSnapshot snapshotLocked() {
+  return {g_mazeRows, g_mazeCols, g_startPos, g_row, g_col, g_goalRow, g_goalCol, g_heading,
+          g_distanceMeters, g_speedMetersPerSec, g_goalReached, millis()};
+}
+
+static void registrarTransicaoLocked() {
+  if (!g_registrarTransicoes) return;
+  if (g_tamanhoFila >= CAPACIDADE_FILA) {
+    g_filaExcedeu = true;
+    return;
+  }
+
+  size_t fim = (g_inicioFila + g_tamanhoFila) % CAPACIDADE_FILA;
+  g_transicoes[fim] = snapshotLocked();
+  ++g_tamanhoFila;
+}
+
+static bool deslocarLocked(Heading direcao, int32_t delta) {
+  if (delta == 0 || g_goalReached) return false;
 
   switch (direcao) {
     case HEADING_NORTH: g_posicaoLinha -= delta; break;
@@ -50,27 +74,36 @@ static void deslocarLocked(Heading direcao, int32_t delta) {
 
   int linha = constrain((g_posicaoLinha + MEIA_CELULA_ENCODER) / PASSO_CELULA_ENCODER, 0, g_mazeRows - 1);
   int coluna = constrain((g_posicaoColuna + MEIA_CELULA_ENCODER) / PASSO_CELULA_ENCODER, 0, g_mazeCols - 1);
-  if (linha == g_row && coluna == g_col) return;
-
-  g_row = linha;
-  g_col = coluna;
-  g_poseAlterada = true;
-  g_goalReached = g_row == g_goalRow && g_col == g_goalCol;
-}
-
-static void aplicarRotacaoHeadingLocked(int16_t graus) {
-  if (graus == 180 || graus == -180) {
-    g_heading = static_cast<Heading>((static_cast<uint8_t>(g_heading) + 2) % 4);
-  } else if (graus < 0) {
-    // Convenção do firmware (ratocego.ino): graus < 0 = curva à direita (horário: N -> E -> S -> W)
-    g_heading = static_cast<Heading>((static_cast<uint8_t>(g_heading) + 1) % 4);
-  } else if (graus > 0) {
-    // Convenção do firmware (ratocego.ino): graus > 0 = curva à esquerda (anti-horário: N -> W -> S -> E)
-    g_heading = static_cast<Heading>((static_cast<uint8_t>(g_heading) + 3) % 4);
+  bool mudouCelula = linha != g_row || coluna != g_col;
+  while ((g_row != linha || g_col != coluna) && !g_goalReached) {
+    if (g_row != linha) g_row += g_row < linha ? 1 : -1;
+    else g_col += g_col < coluna ? 1 : -1;
+    g_goalReached = g_row == g_goalRow && g_col == g_goalCol;
+    registrarTransicaoLocked();
   }
+  return mudouCelula;
 }
 
-void odometriaConfigurarExecucao(int rows, int cols, StartPosition startPos) {
+static Heading headingAposGiroLocked(int16_t graus) {
+  if (graus == 180 || graus == -180) return static_cast<Heading>((g_heading + 2) % 4);
+  if (graus < 0) return static_cast<Heading>((g_heading + 1) % 4);
+  if (graus > 0) return static_cast<Heading>((g_heading + 3) % 4);
+  return g_heading;
+}
+
+static int32_t distanciaProximaCelulaLocked(Heading direcao) {
+  int32_t desvioLinha = g_posicaoLinha - g_row * PASSO_CELULA_ENCODER;
+  int32_t desvioColuna = g_posicaoColuna - g_col * PASSO_CELULA_ENCODER;
+  switch (direcao) {
+    case HEADING_NORTH: if (g_row > 0) return MEIA_CELULA_ENCODER + desvioLinha + 1; break;
+    case HEADING_SOUTH: if (g_row + 1 < g_mazeRows) return MEIA_CELULA_ENCODER - desvioLinha; break;
+    case HEADING_EAST: if (g_col + 1 < g_mazeCols) return MEIA_CELULA_ENCODER - desvioColuna; break;
+    case HEADING_WEST: if (g_col > 0) return MEIA_CELULA_ENCODER + desvioColuna + 1; break;
+  }
+  return PASSO_CELULA_ENCODER;
+}
+
+void odometriaConfigurarExecucao(int rows, int cols, StartPosition startPos, bool registrarTransicoes) {
   int r = clampDim(rows);
   int c = clampDim(cols);
 
@@ -99,13 +132,17 @@ void odometriaConfigurarExecucao(int rows, int cols, StartPosition startPos) {
   g_distanceMeters = 0.0f;
   g_speedMetersPerSec = 0.0f;
   g_goalReached = (g_row == g_goalRow && g_col == g_goalCol);
-  g_poseAlterada = true;
+  g_inicioFila = 0;
+  g_tamanhoFila = 0;
+  g_registrarTransicoes = registrarTransicoes;
+  g_filaExcedeu = false;
 
-  g_ultimoDistMovMm = 0;
+  g_ultimoDeslocamento = 0;
   g_posicaoLinha = g_row * PASSO_CELULA_ENCODER;
   g_posicaoColuna = g_col * PASSO_CELULA_ENCODER;
   g_ultimoTempoVelMs = millis();
-  g_distVelRefMm = 0;
+  g_distVelRefMetros = 0.0f;
+  registrarTransicaoLocked();
   portEXIT_CRITICAL(&odometriaMux);
 }
 
@@ -115,55 +152,37 @@ void odometriaAjustarOrientacaoLargada(uint8_t paredesIniciais) {
   bool temDir    = (paredesIniciais & PAREDE_DIREITA) != 0;
 
   portENTER_CRITICAL(&odometriaMux);
-  if (!temFrente) {
-    if (g_startPos == START_BOTTOM_RIGHT) {
-      if (!temEsq && temDir) {
-        g_heading = HEADING_NORTH;
-        g_poseAlterada = true;
-      }
-    } else {
-      if (!temDir && temEsq) {
-        g_heading = HEADING_NORTH;
-        g_poseAlterada = true;
-      }
-    }
+  bool apontaNorte = g_startPos == START_BOTTOM_RIGHT ? !temEsq && temDir : !temDir && temEsq;
+  if (!temFrente && apontaNorte && g_heading != HEADING_NORTH) {
+    g_heading = HEADING_NORTH;
+    registrarTransicaoLocked();
   }
   portEXIT_CRITICAL(&odometriaMux);
 }
 
-void odometriaRegistrarRecuo(int32_t recuo) {
-  if (recuo <= 0) return;
+void odometriaIniciarTranslacao() {
   portENTER_CRITICAL(&odometriaMux);
-  deslocarLocked(g_heading, -recuo);
-  g_distanceMeters += recuo * METROS_POR_UNIDADE;
-  portEXIT_CRITICAL(&odometriaMux);
-}
-
-void odometriaIniciarMovimentoFrente() {
-  portENTER_CRITICAL(&odometriaMux);
-  g_ultimoDistMovMm = 0;
+  g_ultimoDeslocamento = 0;
   g_ultimoTempoVelMs = millis();
-  g_distVelRefMm = 0;
+  g_distVelRefMetros = g_distanceMeters;
   portEXIT_CRITICAL(&odometriaMux);
 }
 
-void odometriaAtualizarAvanco(int32_t distanciaMovimento) {
+void odometriaAtualizarTranslacao(int32_t deslocamento) {
   unsigned long agora = millis();
   portENTER_CRITICAL(&odometriaMux);
-  int32_t delta = distanciaMovimento - g_ultimoDistMovMm;
-  if (delta > 0) {
-    g_ultimoDistMovMm = distanciaMovimento;
-    deslocarLocked(g_heading, delta);
-    g_distanceMeters += delta * METROS_POR_UNIDADE;
-  }
+  int32_t delta = deslocamento - g_ultimoDeslocamento;
+  g_ultimoDeslocamento = deslocamento;
+  g_distanceMeters += abs(delta) * METROS_POR_UNIDADE;
 
   unsigned long dtMs = agora - g_ultimoTempoVelMs;
   if (dtMs >= 100) {
-    float velocidade = (g_ultimoDistMovMm - g_distVelRefMm) * METROS_POR_UNIDADE * 1000.0f / dtMs;
+    float velocidade = (g_distanceMeters - g_distVelRefMetros) * 1000.0f / dtMs;
     g_speedMetersPerSec = 0.6f * velocidade + 0.4f * g_speedMetersPerSec;
     g_ultimoTempoVelMs = agora;
-    g_distVelRefMm = g_ultimoDistMovMm;
+    g_distVelRefMetros = g_distanceMeters;
   }
+  deslocarLocked(g_heading, delta);
   portEXIT_CRITICAL(&odometriaMux);
 }
 
@@ -176,12 +195,24 @@ void odometriaRegistrarParadaMovimento() {
 void odometriaAplicarGiro(int16_t graus) {
   portENTER_CRITICAL(&odometriaMux);
   if (!g_goalReached) {
-    bool pivo = graus == -90 || graus == 90;
-    // No arco de um pivô de 90°, o centro avança nos dois eixos.
-    if (pivo) deslocarLocked(g_heading, AVANCO_PIVO_ENCODER);
-    aplicarRotacaoHeadingLocked(graus);
-    if (pivo) deslocarLocked(g_heading, AVANCO_PIVO_ENCODER);
-    g_poseAlterada = true;
+    Heading orientacaoFinal = headingAposGiroLocked(graus);
+    if (graus == -90 || graus == 90) {
+      constexpr int32_t raio = AVANCO_PIVO_ENCODER;
+      int32_t divisaNaFrente = distanciaProximaCelulaLocked(g_heading);
+      int32_t divisaNaSaida = distanciaProximaCelulaLocked(orientacaoFinal);
+      int32_t restanteNaSaida = raio - divisaNaSaida;
+      // No arco, x = r sen(ângulo) e y = r (1 - cos(ângulo)).
+      bool cruzaSaidaPrimeiro = divisaNaFrente <= raio && divisaNaSaida <= raio &&
+          divisaNaFrente * divisaNaFrente + restanteNaSaida * restanteNaSaida > raio * raio;
+      Heading primeiroEixo = cruzaSaidaPrimeiro ? orientacaoFinal : g_heading;
+      Heading segundoEixo = cruzaSaidaPrimeiro ? g_heading : orientacaoFinal;
+      deslocarLocked(primeiroEixo, raio);
+      g_heading = orientacaoFinal;
+      if (!deslocarLocked(segundoEixo, raio)) registrarTransicaoLocked();
+    } else if (orientacaoFinal != g_heading) {
+      g_heading = orientacaoFinal;
+      registrarTransicaoLocked();
+    }
   }
   portEXIT_CRITICAL(&odometriaMux);
 }
@@ -194,26 +225,35 @@ bool odometriaObjetivoAlcancado(void) {
   return alcancado;
 }
 
-OdometriaSnapshot odometriaObterSnapshot(bool limparFlagAlterada) {
-  OdometriaSnapshot snap;
+OdometriaSnapshot odometriaObterSnapshot() {
   portENTER_CRITICAL(&odometriaMux);
-  snap.mazeRows = g_mazeRows;
-  snap.mazeCols = g_mazeCols;
-  snap.startPos = g_startPos;
-  snap.row = g_row;
-  snap.col = g_col;
-  snap.goalRow = g_goalRow;
-  snap.goalCol = g_goalCol;
-  snap.heading = g_heading;
-  snap.distanceMeters = g_distanceMeters;
-  snap.speedMetersPerSec = g_speedMetersPerSec;
-  snap.goalReached = g_goalReached;
-  snap.poseAlterada = g_poseAlterada;
-  if (limparFlagAlterada) {
-    g_poseAlterada = false;
-  }
+  OdometriaSnapshot snap = snapshotLocked();
   portEXIT_CRITICAL(&odometriaMux);
   return snap;
+}
+
+bool odometriaObterAmostraTelemetria(OdometriaSnapshot& amostra) {
+  portENTER_CRITICAL(&odometriaMux);
+  bool temTransicao = g_tamanhoFila > 0;
+  amostra = temTransicao ? g_transicoes[g_inicioFila] : snapshotLocked();
+  portEXIT_CRITICAL(&odometriaMux);
+  return temTransicao;
+}
+
+void odometriaConfirmarTransicao() {
+  portENTER_CRITICAL(&odometriaMux);
+  if (g_tamanhoFila > 0) {
+    g_inicioFila = (g_inicioFila + 1) % CAPACIDADE_FILA;
+    --g_tamanhoFila;
+  }
+  portEXIT_CRITICAL(&odometriaMux);
+}
+
+bool odometriaFilaNoLimite() {
+  portENTER_CRITICAL(&odometriaMux);
+  bool noLimite = g_filaExcedeu || g_tamanhoFila >= LIMITE_FILA;
+  portEXIT_CRITICAL(&odometriaMux);
+  return noLimite;
 }
 
 const char* headingToString(Heading heading) {

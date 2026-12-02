@@ -24,6 +24,7 @@ int resGerais = 0;
 int interrupcoes = 0, conclusoes = 0;
 bool frenteTravada = false;
 bool rodaDTravada = false;
+bool girarNoLugarNaRe = false;
 
 void sensores(int frente, int tras, int esquerda, int direita) {
   adc[FRONTAL_RECEPTOR] = frente;
@@ -39,16 +40,16 @@ void amostrar(int vezes) {
   }
 }
 
-void iniciar(int rows = 4, int cols = 4, StartPosition pos = START_BOTTOM_LEFT) {
+void iniciar(int rows = 4, int cols = 4, StartPosition pos = START_BOTTOM_LEFT, bool telemetria = false) {
   estadoControle = EstadoControle::Parado;
   sensores(3600, 3600, 2500, 2500);
   amostrar(10);
-  odometriaConfigurarExecucao(rows, cols, pos);
+  odometriaConfigurarExecucao(rows, cols, pos, telemetria);
   resetControlador();
   paradaRemotaEm = 0;
   primeiraPotenciaE = primeiraPotenciaD = 0;
   girosE = girosD = resGerais = interrupcoes = conclusoes = 0;
-  frenteTravada = rodaDTravada = false;
+  frenteTravada = rodaDTravada = girarNoLugarNaRe = false;
   estadoControle = EstadoControle::Rodando;
 }
 void verificarPose(int linha, int coluna, Heading orientacao) {
@@ -71,10 +72,11 @@ int analogRead(int pino) {
 unsigned long millis() { return tempo; }
 void delay(unsigned long ms) {
   if (!(frenteTravada && pwmE > 0)) {
-    encoder_esquerda.pulsos += pwmE * static_cast<int64_t>(ms) / 100;
+    encoder_esquerda.pulsos -= pwmE * static_cast<int64_t>(ms) / 100;
   }
   if (!rodaDTravada && !(frenteTravada && pwmD > 0)) {
-    encoder_direita.pulsos += pwmD * static_cast<int64_t>(ms) / 100;
+    int direcao = girarNoLugarNaRe && pwmE < 0 && pwmD < 0 ? -1 : 1;
+    encoder_direita.pulsos -= direcao * pwmD * static_cast<int64_t>(ms) / 100;
   }
   tempo += ms;
   if (paradaRemotaEm && tempo >= paradaRemotaEm) {
@@ -129,42 +131,91 @@ int main() {
   assert(!controleRodando() && interrupcoes == 1);
 
   iniciar();
-  odometriaIniciarMovimentoFrente();
-  odometriaAtualizarAvanco(20);
-  odometriaIniciarMovimentoFrente();
-  odometriaAtualizarAvanco(15);
+  odometriaIniciarTranslacao();
+  odometriaAtualizarTranslacao(20);
+  odometriaIniciarTranslacao();
+  odometriaAtualizarTranslacao(15);
   assert(odometriaObterSnapshot().col == 0);
-  odometriaAtualizarAvanco(16);
+  odometriaAtualizarTranslacao(16);
   assert(odometriaObterSnapshot().col == 1);
-  odometriaRegistrarRecuo(2);
+  odometriaAtualizarTranslacao(14);
   assert(odometriaObterSnapshot().col == 0);
   assert(std::abs(odometriaObterSnapshot().distanceMeters - 38 * 0.165f / 72) < 0.00001f);
 
   for (int recuo : {0, 45}) {
     iniciar(4, 6, START_BOTTOM_RIGHT);
-    odometriaIniciarMovimentoFrente();
-    odometriaAtualizarAvanco(3 * PASSO_CELULA_ENCODER);
+    odometriaIniciarTranslacao();
+    odometriaAtualizarTranslacao(3 * PASSO_CELULA_ENCODER);
     odometriaAplicarGiro(-90);
-    odometriaRegistrarRecuo(recuo);
-    odometriaIniciarMovimentoFrente();
-    odometriaAtualizarAvanco(recuo == 0 ? 5 : 28);
+    odometriaIniciarTranslacao();
+    odometriaAtualizarTranslacao(-recuo);
+    odometriaIniciarTranslacao();
+    odometriaAtualizarTranslacao(recuo == 0 ? 5 : 28);
     verificarPose(3, 2, HEADING_NORTH);
 
     odometriaAplicarGiro(-90);
     verificarPose(2, 2, HEADING_EAST);
-    odometriaIniciarMovimentoFrente();
-    odometriaAtualizarAvanco(PASSO_CELULA_ENCODER);
+    odometriaIniciarTranslacao();
+    odometriaAtualizarTranslacao(PASSO_CELULA_ENCODER);
     verificarPose(2, 3, HEADING_EAST);
-    odometriaAtualizarAvanco(2 * PASSO_CELULA_ENCODER);
+    odometriaAtualizarTranslacao(2 * PASSO_CELULA_ENCODER);
     verificarPose(2, 4, HEADING_EAST);
   }
 
   iniciar(4, 4, START_BOTTOM_RIGHT);
-  odometriaIniciarMovimentoFrente();
-  odometriaAtualizarAvanco(30);
+  odometriaIniciarTranslacao();
+  odometriaAtualizarTranslacao(30);
   odometriaAplicarGiro(180);
-  odometriaRegistrarRecuo(7);
+  odometriaIniciarTranslacao();
+  odometriaAtualizarTranslacao(-7);
   verificarPose(3, 2, HEADING_EAST);
+
+  OdometriaSnapshot amostra;
+  for (int recuo : {13, 21}) {
+    iniciar(5, 6, START_BOTTOM_RIGHT, true);
+    odometriaIniciarTranslacao();
+    odometriaAtualizarTranslacao(2 * PASSO_CELULA_ENCODER + 17);
+    odometriaAplicarGiro(-90);
+    odometriaIniciarTranslacao();
+    odometriaAtualizarTranslacao(-recuo);
+    verificarPose(4, 2, HEADING_NORTH);
+    odometriaAplicarGiro(-90);
+    verificarPose(3, 3, HEADING_EAST);
+
+    bool saiPrimeiro = recuo == 21;
+    const std::array<std::array<int, 3>, 7> trajeto {{
+      {4, 5, HEADING_WEST},
+      {4, 4, HEADING_WEST},
+      {4, 3, HEADING_WEST},
+      {4, 2, HEADING_WEST},
+      {4, 2, HEADING_NORTH},
+      {saiPrimeiro ? 4 : 3, saiPrimeiro ? 3 : 2, HEADING_NORTH},
+      {3, 3, HEADING_EAST}
+    }};
+    for (auto [linha, coluna, orientacao] : trajeto) {
+      for (int tentativa = 0; tentativa < 2; ++tentativa) {
+        assert(odometriaObterAmostraTelemetria(amostra));
+        assert(amostra.row == linha && amostra.col == coluna && amostra.heading == orientacao);
+      }
+      odometriaConfirmarTransicao();
+    }
+    assert(!odometriaObterAmostraTelemetria(amostra));
+  }
+
+  iniciar(4, 4, START_BOTTOM_LEFT, true);
+  for (int i = 0; i < 300; ++i) {
+    odometriaAplicarGiro(180);
+    assert(odometriaObterAmostraTelemetria(amostra));
+    assert(amostra.heading == (i % 2 == 0 ? HEADING_EAST : HEADING_WEST));
+    odometriaConfirmarTransicao();
+  }
+  assert(odometriaObterAmostraTelemetria(amostra) && amostra.heading == HEADING_EAST);
+  odometriaConfirmarTransicao();
+  for (int i = 0; i < 128 && !odometriaFilaNoLimite(); ++i) odometriaAplicarGiro(180);
+  assert(odometriaFilaNoLimite());
+  amostrar(1);
+  assert(!controleRodando() && interrupcoes == 1 && pwmE == 0 && pwmD == 0);
+  assert(odometriaObterAmostraTelemetria(amostra));
 
   iniciar(1, 2);
   sensores(3600, 3600, 60, 30);
@@ -185,8 +236,8 @@ int main() {
   assert(pose.row == 2 && pose.col == 3);
 
   iniciar(4, 6, START_BOTTOM_RIGHT);
-  odometriaIniciarMovimentoFrente();
-  odometriaAtualizarAvanco(3 * PASSO_CELULA_ENCODER);
+  odometriaIniciarTranslacao();
+  odometriaAtualizarTranslacao(3 * PASSO_CELULA_ENCODER);
   sensores(3600, 500, 2500, 3600);
   amostrar(3);
   curva(-90, true);
@@ -194,6 +245,15 @@ int main() {
   verificarPose(3, 2, HEADING_NORTH);
   curva(-90, false);
   verificarPose(2, 2, HEADING_EAST);
+
+  iniciar(4, 4, START_BOTTOM_RIGHT);
+  girarNoLugarNaRe = true;
+  sensores(1500, 500, 2500, 3600);
+  amostrar(3);
+  curva(-90, true);
+  assert(resGerais == 1 && controleRodando());
+  assert(odometriaObterSnapshot().distanceMeters == 0.0f);
+  verificarPose(3, 3, HEADING_NORTH);
 
   iniciar();
   frenteTravada = true;

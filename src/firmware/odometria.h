@@ -28,23 +28,19 @@ struct OdometriaSnapshot {
   float distanceMeters;
   float speedMetersPerSec;
   bool goalReached;
-  bool poseAlterada;
+  unsigned long capturaMs;
 };
 
 // Inicializa/reseta a odometria para uma nova execução do labirinto (1..18 x 1..18)
-void odometriaConfigurarExecucao(int rows, int cols, StartPosition startPos);
+void odometriaConfigurarExecucao(int rows, int cols, StartPosition startPos, bool registrarTransicoes = false);
 
 // Ajusta automaticamente a orientação inicial na largada caso os sensores IR
 // indiquem que o robô foi posicionado apontando para NORTH no canto inicial
 void odometriaAjustarOrientacaoLargada(uint8_t paredesIniciais);
 
-// Registra recuo medido nas mesmas unidades HalfQuad do avanço.
-void odometriaRegistrarRecuo(int32_t recuo);
-
-// Reinicia a referência do encoder a cada novo comando de avanço.
-void odometriaIniciarMovimentoFrente();
-
-void odometriaAtualizarAvanco(int32_t distanciaMovimento);
+// Recebe o deslocamento desde o início da manobra, positivo para frente.
+void odometriaIniciarTranslacao();
+void odometriaAtualizarTranslacao(int32_t deslocamento);
 void odometriaRegistrarParadaMovimento();
 
 // Atualiza a orientação após o controlador confirmar o giro pelos encoders.
@@ -53,8 +49,12 @@ void odometriaAplicarGiro(int16_t graus);
 // Verifica se a célula objetivo do labirinto foi alcançada
 bool odometriaObjetivoAlcancado(void);
 
-// Obtém cópia thread-safe do estado atual (e opcionalmente limpa a flag poseAlterada)
-OdometriaSnapshot odometriaObterSnapshot(bool limparFlagAlterada = false);
+OdometriaSnapshot odometriaObterSnapshot();
+
+// A fila tem um consumidor. A primeira transição fica disponível até a confirmação.
+bool odometriaObterAmostraTelemetria(OdometriaSnapshot& amostra);
+void odometriaConfirmarTransicao();
+bool odometriaFilaNoLimite();
 
 // Utilitários de conversão para string (compatíveis com o backend)
 const char* headingToString(Heading heading);

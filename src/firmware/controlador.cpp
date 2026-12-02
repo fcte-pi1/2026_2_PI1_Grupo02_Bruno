@@ -10,6 +10,9 @@ namespace {
 // As distâncias das manobras usam a escala empírica HalfQuad (72 unidades/célula).
 constexpr int CNT_POR_1000_UNIDADES = 4341;
 constexpr int CNT_POR_360_GRAUS = 615;
+// Convenção dos encoders da montagem HalfQuad usada antes da remoção do sinal.
+constexpr int POLARIDADE_ENCODER_E = -1;
+constexpr int POLARIDADE_ENCODER_D = -1;
 constexpr int AVANCO_POS_BORDA = 28;
 constexpr int AVANCO_POS_BORDA_SAIDA_CURVA = 15;
 constexpr int DIST_MIN_PAREDE_SAIDA = 5;
@@ -93,14 +96,14 @@ Resultado mover(Movimento movimento, int32_t alvo, unsigned long tempoMaximo = T
 
   int64_t inicioEncE = encoder_esquerda.getCount();
   int64_t inicioEncD = encoder_direita.getCount();
-  if (frente) odometriaIniciarMovimentoFrente();
+  if (!rotacao) odometriaIniciarTranslacao();
 
   unsigned long inicio = millis();
   unsigned long pulsoE = inicio;
   unsigned long pulsoD = inicio;
   int32_t refE = 0, refD = 0, offsetEnc = 0;
   int correcao = 0;
-  int32_t distancia = 0, distAnterior = 0, distComParedeDir = 0;
+  int32_t distAnterior = 0, distComParedeDir = 0;
   bool confirmouParedeDir = false;
   Fim fim = Fim::Interrompido;
 
@@ -113,18 +116,26 @@ Resultado mover(Movimento movimento, int32_t alvo, unsigned long tempoMaximo = T
       continue;
     }
 
-    int32_t encE = llabs(encoder_esquerda.getCount() - inicioEncE);
-    int32_t encD = llabs(encoder_direita.getCount() - inicioEncD);
-    int32_t pulsosMedios = (encE + encD) / 2;
-    distancia = distanciaEmUnidades(encE, encD);
-    int32_t pulsosGiro = pulsosMedios;
-    if (pivotDireita) pulsosGiro = max<int32_t>(0, encE - encD) / 2;
-    if (pivotEsquerda) pulsosGiro = max<int32_t>(0, encD - encE) / 2;
-    int32_t progresso = rotacao ? pulsosGiro * 360 / CNT_POR_360_GRAUS : distancia;
+    int32_t pulsosE = (encoder_esquerda.getCount() - inicioEncE) * POLARIDADE_ENCODER_E;
+    int32_t pulsosD = (encoder_direita.getCount() - inicioEncD) * POLARIDADE_ENCODER_D;
+    int32_t encE = abs(pulsosE);
+    int32_t encD = abs(pulsosD);
+    int32_t deslocamento = distanciaEmUnidades(pulsosE, pulsosD);
+    int32_t distancia = max<int32_t>(0, deslocamento);
+    int32_t pulsosGiro = (pivotEsquerda ? pulsosD - pulsosE : pulsosE - pulsosD) / 2;
+    int32_t progresso = rotacao ? max<int32_t>(0, pulsosGiro) * 360 / CNT_POR_360_GRAUS
+                                : frente ? distancia : max<int32_t>(0, -deslocamento);
+    int32_t limiteGiro = (encE + encD) / 2;
+    if (pivotDireita) limiteGiro = max<int32_t>(0, encE - encD) / 2;
+    if (pivotEsquerda) limiteGiro = max<int32_t>(0, encD - encE) / 2;
+    // Interrompe se as rodas já percorreram o curso esperado em sentido incompatível.
+    int32_t curso = rotacao ? limiteGiro * 360 / CNT_POR_360_GRAUS : distanciaEmUnidades(encE, encD);
 
-    if (frente) {
-      odometriaAtualizarAvanco(distancia);
+    if (!rotacao) {
+      odometriaAtualizarTranslacao(deslocamento);
       if (odometriaObjetivoAlcancado()) break;
+    }
+    if (frente) {
       if (paredes & PAREDE_FRENTE) {
         fim = Fim::Parede;
         break;
@@ -141,7 +152,7 @@ Resultado mover(Movimento movimento, int32_t alvo, unsigned long tempoMaximo = T
     }
     if (movimento == Movimento::SaidaCurva) {
       if (temDir) {
-        distComParedeDir += distancia - distAnterior;
+        distComParedeDir += max<int32_t>(0, distancia - distAnterior);
         confirmouParedeDir |= distComParedeDir >= DIST_MIN_PAREDE_SAIDA;
       } else if (distancia < DIST_MIN_BORDA_POS_CURVA || !confirmouParedeDir) {
         distComParedeDir = 0;
@@ -170,7 +181,7 @@ Resultado mover(Movimento movimento, int32_t alvo, unsigned long tempoMaximo = T
     }
     if (movimento == Movimento::AlinharRe) {
       bool contato = agora - inicio >= 150 && agora - pulsoE >= 100 && agora - pulsoD >= 100;
-      if (contato || agora - inicio >= tempoMaximo || progresso >= alvo) {
+      if (contato || agora - inicio >= tempoMaximo || curso >= alvo) {
         fim = Fim::Alvo;
         break;
       }
@@ -183,7 +194,7 @@ Resultado mover(Movimento movimento, int32_t alvo, unsigned long tempoMaximo = T
         fim = movimento == Movimento::Corredor ? Fim::Travou : Fim::Alvo;
         break;
       }
-      if (rodaEsqTravou || rodaDirTravou || agora - inicio >= tempoMaximo || progresso >= alvo) {
+      if (rodaEsqTravou || rodaDirTravou || agora - inicio >= tempoMaximo || curso >= alvo || progresso >= alvo) {
         fim = Fim::Travou;
         break;
       }
@@ -194,17 +205,18 @@ Resultado mover(Movimento movimento, int32_t alvo, unsigned long tempoMaximo = T
   }
 
   pararMotores();
-  if (fim != Fim::Interrompido) {
-    aguardarControle(rotacao ? 60 : 40);
-    if (!rotacao) {
-      int32_t encE = llabs(encoder_esquerda.getCount() - inicioEncE);
-      int32_t encD = llabs(encoder_direita.getCount() - inicioEncD);
-      distancia = max(distancia, distanciaEmUnidades(encE, encD));
-      if (frente) odometriaAtualizarAvanco(distancia);
-    }
+  if (fim != Fim::Interrompido) aguardarControle(rotacao ? 60 : 40);
+
+  int32_t distanciaNaDirecaoDoComando = 0;
+  if (!rotacao) {
+    int32_t pulsosE = (encoder_esquerda.getCount() - inicioEncE) * POLARIDADE_ENCODER_E;
+    int32_t pulsosD = (encoder_direita.getCount() - inicioEncD) * POLARIDADE_ENCODER_D;
+    int32_t deslocamento = distanciaEmUnidades(pulsosE, pulsosD);
+    odometriaAtualizarTranslacao(deslocamento);
+    odometriaRegistrarParadaMovimento();
+    distanciaNaDirecaoDoComando = max<int32_t>(0, frente ? deslocamento : -deslocamento);
   }
-  if (frente) odometriaRegistrarParadaMovimento();
-  return {fim, distancia};
+  return {fim, distanciaNaDirecaoDoComando};
 }
 
 bool avancar(Movimento movimento, int32_t alvo, int32_t minSaidaCurva = 0) {
@@ -226,7 +238,6 @@ bool avancar(Movimento movimento, int32_t alvo, int32_t minSaidaCurva = 0) {
     recuperacaoUsada = true;
     Serial.println("[CONTROLE] Avanco travado. Tentando um recuo.");
     Resultado recuo = mover(Movimento::Re, DIST_RE_DESATOLAR, TEMPO_MAX_RE_MS);
-    odometriaRegistrarRecuo(recuo.distancia);
     progressoAposRe = -recuo.distancia;
     if (controleRodando() && (recuo.distancia < 2 || recuo.motivo == Fim::Travou)) {
       pararPorFalha("recuo de recuperacao insuficiente");
@@ -237,8 +248,7 @@ bool avancar(Movimento movimento, int32_t alvo, int32_t minSaidaCurva = 0) {
 
 void alinharSeHouverParede() {
   if (!controleRodando() || !(paredes & PAREDE_TRASEIRA)) return;
-  Resultado recuo = mover(Movimento::AlinharRe, DIST_MAX_ALINHAMENTO, TEMPO_MAX_ALINHAMENTO_MS);
-  odometriaRegistrarRecuo(recuo.distancia);
+  mover(Movimento::AlinharRe, DIST_MAX_ALINHAMENTO, TEMPO_MAX_ALINHAMENTO_MS);
 }
 } // namespace
 

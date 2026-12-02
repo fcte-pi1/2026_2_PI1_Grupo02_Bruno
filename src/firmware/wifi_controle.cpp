@@ -117,7 +117,7 @@ static void sincronizarRelogioComIso(const char* iso) {
   }
 }
 
-static uint64_t proximoTimestampEpochMs(void) {
+static uint64_t proximoTimestampEpochMs(unsigned long idadeMs = 0) {
   uint64_t atualMs = 0;
   struct timeval tv;
   if (gettimeofday(&tv, nullptr) == 0 && tv.tv_sec > 1700000000L) {
@@ -125,6 +125,8 @@ static uint64_t proximoTimestampEpochMs(void) {
   } else {
     atualMs = g_baseEpochMs + static_cast<uint64_t>(millis() - g_baseMillis);
   }
+
+  if (atualMs >= idadeMs) atualMs -= idadeMs;
 
   // Garante estritamente crescente (exigência do TelemetryService no backend)
   if (atualMs <= g_ultimoTimestampMs) {
@@ -255,7 +257,7 @@ static void lerINA219Periodicamente(void) {
   // Fallback dinâmico baseado no estado real de operação dos motores (LiPo 2S 7.4V nominal)
   // caso o módulo INA219 físico esteja desconectado ou sem resposta no barramento I2C
   if (!ina219Disponivel || v <= 0.5f) {
-    OdometriaSnapshot snap = odometriaObterSnapshot(false);
+    OdometriaSnapshot snap = odometriaObterSnapshot();
     bool emMovimento = controleRodando();
     float descargaAcumuladaV = fminf(0.35f, snap.distanceMeters * 0.015f);
     float oscilacao = 0.02f * sinf((float)agora * 0.003f);
@@ -343,12 +345,12 @@ static bool publicarRunStarted(uint64_t runId, const OdometriaSnapshot& snap) {
 }
 
 static bool publicarAmostraTelemetria(uint64_t runId, const OdometriaSnapshot& snap) {
-  uint64_t tsMs = proximoTimestampEpochMs();
+  uint64_t tsMs = proximoTimestampEpochMs(millis() - snap.capturaMs);
   char tsIso[32];
   formatarEpochMsIso8601(tsMs, tsIso, sizeof(tsIso));
 
   DadosEletricos elec = obterDadosEletricos();
-  g_sequenciaTelemetria++;
+  uint64_t sequencia = g_sequenciaTelemetria + 1;
 
 #if ARDUINOJSON_VERSION_MAJOR >= 7
   JsonDocument doc;
@@ -360,7 +362,7 @@ static bool publicarAmostraTelemetria(uint64_t runId, const OdometriaSnapshot& s
 
   doc["eventId"] = proximoEventId(tsMs);
   doc["runId"] = runId;
-  doc["sequence"] = g_sequenciaTelemetria;
+  doc["sequence"] = sequencia;
   doc["timestamp"] = tsIso;
 
   pos["row"] = snap.row;
@@ -378,7 +380,9 @@ static bool publicarAmostraTelemetria(uint64_t runId, const OdometriaSnapshot& s
 
   char sufixo[64];
   snprintf(sufixo, sizeof(sufixo), "runs/%llu/telemetry", (unsigned long long)runId);
-  return publicarJsonMqtt(sufixo, buffer);
+  if (!publicarJsonMqtt(sufixo, buffer)) return false;
+  g_sequenciaTelemetria = sequencia;
+  return true;
 }
 
 static bool publicarRunFinished(uint64_t runId, bool desafioConcluido) {
@@ -501,7 +505,7 @@ static void processarComandoStart(const byte* payload, unsigned int length) {
 
   StartPosition startPos = resolverPosicaoInicial(doc["startPosition"] | "bottom_left");
 
-  odometriaConfigurarExecucao(rows, cols, startPos);
+  odometriaConfigurarExecucao(rows, cols, startPos, true);
   OdometriaSnapshot snap = odometriaObterSnapshot();
   if (!publicarRunStarted(runId, snap)) {
     estadoControle = EstadoControle::Parado;
@@ -624,13 +628,20 @@ static void processarEventosPendentesPublicacao(void) {
   }
   portEXIT_CRITICAL(&commMux);
 
-  if (runId == 0) return;
-  if (publicarFim || publicarInterrupcao) {
-    if (estadoControle != EstadoControle::Parado) return;
+  if (runId == 0 || !g_execucaoMqttAtiva) return;
+  bool encerrando = publicarFim || publicarInterrupcao;
+  if (encerrando ? estadoControle != EstadoControle::Parado : !controleRodando()) return;
 
+  OdometriaSnapshot snap;
+  for (int enviadas = 0; odometriaObterAmostraTelemetria(snap); ++enviadas) {
+    if (enviadas == 4 || !publicarAmostraTelemetria(runId, snap)) return;
+    odometriaConfirmarTransicao();
+    g_ultimaTelemetriaMs = millis();
+  }
+
+  if (encerrando) {
     bool publicado;
     if (publicarFim) {
-      OdometriaSnapshot snap = odometriaObterSnapshot(true);
       if (!publicarAmostraTelemetria(runId, snap)) return;
       publicado = publicarRunFinished(runId, desafioOk);
     } else {
@@ -646,15 +657,10 @@ static void processarEventosPendentesPublicacao(void) {
     return;
   }
 
-  // Publicação de telemetria periódica ou imediata quando mudar de célula/orientação
-  if (g_execucaoMqttAtiva && controleRodando() && mqttClient.connected()) {
-    unsigned long agora = millis();
-    OdometriaSnapshot snap = odometriaObterSnapshot(false);
-    if (snap.poseAlterada || (agora - g_ultimaTelemetriaMs >= TELEMETRY_INTERVAL_MS)) {
-      snap = odometriaObterSnapshot(true);
-      publicarAmostraTelemetria(runId, snap);
-      g_ultimaTelemetriaMs = agora;
-    }
+  unsigned long agora = millis();
+  if (controleRodando() && agora - g_ultimaTelemetriaMs >= TELEMETRY_INTERVAL_MS &&
+      publicarAmostraTelemetria(runId, snap)) {
+    g_ultimaTelemetriaMs = agora;
   }
 }
 

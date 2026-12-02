@@ -55,8 +55,12 @@ void atualizarEntradasControle() {
 
   paredes = getSensoresParede();
   checarBotaoBoot();
-  if (controleRodando() && !aguardandoLargadaLocal && sensoresPossivelmenteSaturados()) {
-    pararPorFalha("quatro sensores IR no piso do ADC; confira iluminacao e alimentacao");
+  if (controleRodando() && !aguardandoLargadaLocal) {
+    if (sensoresPossivelmenteSaturados()) {
+      pararPorFalha("quatro sensores IR no piso do ADC; confira iluminacao e alimentacao");
+    } else if (odometriaFilaNoLimite()) {
+      pararPorFalha("fila de telemetria no limite; confira a conexao MQTT");
+    }
   }
 }
 
