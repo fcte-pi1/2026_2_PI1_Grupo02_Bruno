@@ -26,8 +26,9 @@ static bool g_poseAlterada = false;
 
 // Estado interno do trecho translacional atual
 static int32_t g_ultimoDistMovMm = 0;
-// Posição longitudinal estimada em relação ao centro da célula atual.
-static int32_t g_posicaoNaCelula = 0;
+// Coordenadas do centro do robô nos eixos fixos da grade, em unidades do encoder.
+static int32_t g_posicaoLinha = g_row * PASSO_CELULA_ENCODER;
+static int32_t g_posicaoColuna = g_col * PASSO_CELULA_ENCODER;
 static unsigned long g_ultimoTempoVelMs = 0;
 static int32_t g_distVelRefMm = 0;
 
@@ -37,49 +38,24 @@ static int clampDim(int valor) {
   return valor;
 }
 
-static void calcularVizinho(int row, int col, Heading h, int& outRow, int& outCol) {
-  outRow = row;
-  outCol = col;
-  switch (h) {
-    case HEADING_NORTH: outRow--; break;
-    case HEADING_SOUTH: outRow++; break;
-    case HEADING_EAST:  outCol++; break;
-    case HEADING_WEST:  outCol--; break;
+static void deslocarLocked(Heading direcao, int32_t delta) {
+  if (delta == 0 || g_goalReached) return;
+
+  switch (direcao) {
+    case HEADING_NORTH: g_posicaoLinha -= delta; break;
+    case HEADING_SOUTH: g_posicaoLinha += delta; break;
+    case HEADING_EAST:  g_posicaoColuna += delta; break;
+    case HEADING_WEST:  g_posicaoColuna -= delta; break;
   }
-}
 
-static bool cruzarLimiteCelulaLocked(Heading direcao) {
-  int row, col;
-  calcularVizinho(g_row, g_col, direcao, row, col);
-  if (row < 0 || row >= g_mazeRows || col < 0 || col >= g_mazeCols) return false;
+  int linha = constrain((g_posicaoLinha + MEIA_CELULA_ENCODER) / PASSO_CELULA_ENCODER, 0, g_mazeRows - 1);
+  int coluna = constrain((g_posicaoColuna + MEIA_CELULA_ENCODER) / PASSO_CELULA_ENCODER, 0, g_mazeCols - 1);
+  if (linha == g_row && coluna == g_col) return;
 
-  g_row = row;
-  g_col = col;
+  g_row = linha;
+  g_col = coluna;
   g_poseAlterada = true;
   g_goalReached = g_row == g_goalRow && g_col == g_goalCol;
-  return true;
-}
-
-static void deslocarLocked(int32_t delta) {
-  if (g_goalReached) return;
-
-  g_posicaoNaCelula += delta;
-  while (g_posicaoNaCelula >= MEIA_CELULA_ENCODER && !g_goalReached) {
-    if (!cruzarLimiteCelulaLocked(g_heading)) {
-      g_posicaoNaCelula = MEIA_CELULA_ENCODER - 1;
-      return;
-    }
-    g_posicaoNaCelula -= PASSO_CELULA_ENCODER;
-  }
-
-  Heading oposto = static_cast<Heading>((g_heading + 2) % 4);
-  while (g_posicaoNaCelula < -MEIA_CELULA_ENCODER && !g_goalReached) {
-    if (!cruzarLimiteCelulaLocked(oposto)) {
-      g_posicaoNaCelula = -MEIA_CELULA_ENCODER;
-      return;
-    }
-    g_posicaoNaCelula += PASSO_CELULA_ENCODER;
-  }
 }
 
 static void aplicarRotacaoHeadingLocked(int16_t graus) {
@@ -126,7 +102,8 @@ void odometriaConfigurarExecucao(int rows, int cols, StartPosition startPos) {
   g_poseAlterada = true;
 
   g_ultimoDistMovMm = 0;
-  g_posicaoNaCelula = 0;
+  g_posicaoLinha = g_row * PASSO_CELULA_ENCODER;
+  g_posicaoColuna = g_col * PASSO_CELULA_ENCODER;
   g_ultimoTempoVelMs = millis();
   g_distVelRefMm = 0;
   portEXIT_CRITICAL(&odometriaMux);
@@ -157,7 +134,7 @@ void odometriaAjustarOrientacaoLargada(uint8_t paredesIniciais) {
 void odometriaRegistrarRecuo(int32_t recuo) {
   if (recuo <= 0) return;
   portENTER_CRITICAL(&odometriaMux);
-  deslocarLocked(-recuo);
+  deslocarLocked(g_heading, -recuo);
   g_distanceMeters += recuo * METROS_POR_UNIDADE;
   portEXIT_CRITICAL(&odometriaMux);
 }
@@ -176,7 +153,7 @@ void odometriaAtualizarAvanco(int32_t distanciaMovimento) {
   int32_t delta = distanciaMovimento - g_ultimoDistMovMm;
   if (delta > 0) {
     g_ultimoDistMovMm = distanciaMovimento;
-    deslocarLocked(delta);
+    deslocarLocked(g_heading, delta);
     g_distanceMeters += delta * METROS_POR_UNIDADE;
   }
 
@@ -199,13 +176,11 @@ void odometriaRegistrarParadaMovimento() {
 void odometriaAplicarGiro(int16_t graus) {
   portENTER_CRITICAL(&odometriaMux);
   if (!g_goalReached) {
+    bool pivo = graus == -90 || graus == 90;
+    // No arco de um pivô de 90°, o centro avança nos dois eixos.
+    if (pivo) deslocarLocked(g_heading, AVANCO_PIVO_ENCODER);
     aplicarRotacaoHeadingLocked(graus);
-    if (graus == 180 || graus == -180) {
-      g_posicaoNaCelula = -g_posicaoNaCelula;
-    } else {
-      // O pivô em uma roda desloca o centro do chassi na nova direção.
-      g_posicaoNaCelula = AVANCO_PIVO_ENCODER;
-    }
+    if (pivo) deslocarLocked(g_heading, AVANCO_PIVO_ENCODER);
     g_poseAlterada = true;
   }
   portEXIT_CRITICAL(&odometriaMux);

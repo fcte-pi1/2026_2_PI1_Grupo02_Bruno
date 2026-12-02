@@ -265,6 +265,7 @@ void curva(int16_t graus, bool alinharAtras) {
 
   if (!controleRodando()) return;
   odometriaAplicarGiro(graus);
+  if (odometriaObjetivoAlcancado()) return;
 
   bool alinhar = alinharAtras && (paredes & PAREDE_TRASEIRA);
   if (alinhar) alinharSeHouverParede();

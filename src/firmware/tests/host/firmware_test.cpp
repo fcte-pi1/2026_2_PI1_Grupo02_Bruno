@@ -51,6 +51,10 @@ void iniciar(int rows = 4, int cols = 4, StartPosition pos = START_BOTTOM_LEFT) 
   frenteTravada = rodaDTravada = false;
   estadoControle = EstadoControle::Rodando;
 }
+void verificarPose(int linha, int coluna, Heading orientacao) {
+  OdometriaSnapshot pose = odometriaObterSnapshot();
+  assert(pose.row == linha && pose.col == coluna && pose.heading == orientacao);
+}
 } // namespace
 
 void pinMode(int, int) {}
@@ -136,6 +140,32 @@ int main() {
   assert(odometriaObterSnapshot().col == 0);
   assert(std::abs(odometriaObterSnapshot().distanceMeters - 38 * 0.165f / 72) < 0.00001f);
 
+  for (int recuo : {0, 45}) {
+    iniciar(4, 6, START_BOTTOM_RIGHT);
+    odometriaIniciarMovimentoFrente();
+    odometriaAtualizarAvanco(3 * PASSO_CELULA_ENCODER);
+    odometriaAplicarGiro(-90);
+    odometriaRegistrarRecuo(recuo);
+    odometriaIniciarMovimentoFrente();
+    odometriaAtualizarAvanco(recuo == 0 ? 5 : 28);
+    verificarPose(3, 2, HEADING_NORTH);
+
+    odometriaAplicarGiro(-90);
+    verificarPose(2, 2, HEADING_EAST);
+    odometriaIniciarMovimentoFrente();
+    odometriaAtualizarAvanco(PASSO_CELULA_ENCODER);
+    verificarPose(2, 3, HEADING_EAST);
+    odometriaAtualizarAvanco(2 * PASSO_CELULA_ENCODER);
+    verificarPose(2, 4, HEADING_EAST);
+  }
+
+  iniciar(4, 4, START_BOTTOM_RIGHT);
+  odometriaIniciarMovimentoFrente();
+  odometriaAtualizarAvanco(30);
+  odometriaAplicarGiro(180);
+  odometriaRegistrarRecuo(7);
+  verificarPose(3, 2, HEADING_EAST);
+
   iniciar(1, 2);
   sensores(3600, 3600, 60, 30);
   amostrar(3);
@@ -153,6 +183,17 @@ int main() {
   OdometriaSnapshot pose = odometriaObterSnapshot();
   assert(girosE == 1 && girosD == 0 && pose.heading == HEADING_NORTH);
   assert(pose.row == 2 && pose.col == 3);
+
+  iniciar(4, 6, START_BOTTOM_RIGHT);
+  odometriaIniciarMovimentoFrente();
+  odometriaAtualizarAvanco(3 * PASSO_CELULA_ENCODER);
+  sensores(3600, 500, 2500, 3600);
+  amostrar(3);
+  curva(-90, true);
+  assert(resGerais == 1 && primeiraPotenciaE > 0 && primeiraPotenciaD > 0);
+  verificarPose(3, 2, HEADING_NORTH);
+  curva(-90, false);
+  verificarPose(2, 2, HEADING_EAST);
 
   iniciar();
   frenteTravada = true;
