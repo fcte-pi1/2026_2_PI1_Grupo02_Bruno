@@ -270,18 +270,7 @@ A limiarização simplifica a leitura em estados booleanos de parede presente ou
 
 A locomoção utiliza dois motores DC N20 com encoders incrementais de quadratura. Os sinais dos encoders são lidos pelo ESP32 por interrupções e utilizados para estimar deslocamento e corrigir diferenças entre as rodas. O acionamento é feito por uma ponte H com modulação PWM, permitindo controlar sentido e velocidade.
 
-Há uma evolução de componentes documentada entre as etapas: os documentos conceituais e testes iniciais citam a mini ponte H MX1508; a versão atual do arquivo \`motores.h\` no repositório identifica a configuração de pinos como L298N. O relatório considera a configuração do código-fonte entregue como referência para o estado mais recente, registrando a evolução para evitar confusão entre as versões.
-
-| **Sinal**        | **GPIO** | **Função indicada no firmware atual** |
-|------------------|----------|---------------------------------------|
-| PWM_E            | 23       | Habilitação/PWM do motor esquerdo     |
-| IN1_E / IN2_E    | 16 / 17  | Sentido do motor esquerdo             |
-| PWM_D            | 27       | Habilitação/PWM do motor direito      |
-| IN3_D / IN4_D    | 19 / 18  | Sentido do motor direito              |
-| Encoder esquerdo | 32 / 33  | Canais A e B                          |
-| Encoder direito  | 25 / 26  | Canais A e B                          |
-
-Os testes de hardware registram PWM a 20 kHz e resolução de 8 bits. Os encoders operam no modo HalfQuad (2×), e a calibração da odometria foi ajustada para relacionar as contagens observadas ao deslocamento físico.
+Houve uma evolução no projeto do módulo da ponte H. Inicialmente, foi planejada a utilização do módulo L298N. Entretanto, devido à sua capacidade limitada de fornecimento de corrente para atender aos requisitos do projeto, optou-se por substituí-lo pelo módulo ponte H Mini MX1508. Além disso, a alimentação da ESP32 passou a ser realizada por meio de um regulador de tensão LM7805, garantindo uma alimentação adequada para o microcontrolador.
 
 ### 4.4.4 Sistema de alimentação
 
