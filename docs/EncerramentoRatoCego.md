@@ -674,9 +674,7 @@ O Projeto Integrador 1 resultou no desenvolvimento de uma solução multidiscipl
 
 Os resultados de software foram consistentes: a suíte do backend executou 88 testes sem falhas e atingiu 84,26% de cobertura de linhas. A interface permitiu acompanhar trajetos simulados, interromper tentativas e consultar dados armazenados. Na integração física, a corrida 45 registrou um percurso de 1,97 m com correspondência entre o deslocamento observado e a grade virtual, demonstrando progresso na integração da odometria e da telemetria.
 
-Apesar dos avanços, a documentação registra limitações que impedem afirmar a validação integral do escopo físico. A leitura do INA219 falhou na placa final, a bateria descarregada provocou brownout na corrida 75, a taxa de telemetria integrada permaneceu em 4 Hz frente aos 10 Hz especificados e os labirintos 8 × 4 e 12 × 4 não foram testados fisicamente. Também ficaram pendentes a validação final de uma curva sem ré e a aprovação do orientador.
-
-Assim, o projeto entregou uma base funcional de hardware, firmware e software, com documentação e evidências de testes, mas a conclusão dos objetivos de navegação física deve ser considerada parcial conforme os registros disponíveis. As pendências identificadas fornecem um roteiro objetivo para continuidade do desenvolvimento e para a consolidação de uma versão plenamente validada do Rato Cego.
+Apesar dos avanços alcançados durante o desenvolvimento do projeto, constatou-se que a escolha inicial dos sensores representou uma falha na concepção do sistema. Embora o robô tenha demonstrado capacidade de resolver dois labirintos durante a competição, seu desempenho estava condicionado a determinadas condições do ambiente. Em situações específicas, principalmente na presença de interferências de radiação infravermelha, os sensores poderiam apresentar leituras inconsistentes, comprometendo o funcionamento do robô. Dessa forma, embora os resultados obtidos na competição tenham sido positivos, a solução adotada não garantia um funcionamento confiável em diferentes condições de operação.
 
 # REFERÊNCIAS
 
