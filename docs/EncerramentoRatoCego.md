@@ -397,15 +397,13 @@ A interface foi desenvolvida com React, TypeScript e Vite. A aplicação possui 
 
 A interface pode representar grades configuráveis de 1 × 1 até 18 × 18, embora os desafios do TAP sejam 4 × 4, 8 × 4 e 12 × 4. A validação funcional documentada verificou o monitor em resoluções de 1440 × 1000 e 390 × 844 pixels, sem transbordamento horizontal no cenário móvel ensaiado.
 
-![Tela de monitoramento em tempo real.](figs/pagina-de-monitoramento.png)
+![Tela de monitoramento em tempo real.](figs/encerramento/frontend-monitoramento.png)
 
-![Tela de consulta geral das execuções.](figs/pagina-de-consulta-geral.png)
+![Tela de consulta geral das execuções.](figs/encerramento/frontend-consulta-geral.png)
 
-![Tela de consulta por labirinto.](figs/pagina-de-consulta-por-labirinto.png)
+![Tela de detalhe de uma execução.](figs/encerramento/frontend-detalhe-execucao.png)
 
-![Tela de detalhe de uma execução.](figs/pagina-de-detalhe-por-execucao.png)
-
-*Figura 7 — Telas da aplicação web: monitoramento, consulta geral, consulta por labirinto e detalhe da execução.*
+*Figura 7 — Telas da aplicação web: monitoramento em tempo real, consulta geral e detalhe da execução.*
 
 ### 4.7.5 Banco de dados
 
