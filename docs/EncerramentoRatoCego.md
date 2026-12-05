@@ -297,13 +297,60 @@ Entretanto, devido ao prazo reduzido e aos problemas enfrentados com os sensores
 <img width="1917" height="987" alt="placa3" src="https://github.com/user-attachments/assets/8a98a95e-1641-4a5c-b151-f8713451db80" />
 
 
-### 4.4.7 Sistema de alimentação
+## 4.5 Sistema de alimentação
+### 4.5.1 Estimativa de consumo
 
-A fonte de energia é uma bateria LiPo 2S de 800 mAh, com tensão nominal de 7,4 V e tensão máxima de 8,4 V. O projeto prevê um regulador LM7805 para fornecer 5 V ao pino VIN do ESP32, além de capacitores de desacoplamento para reduzir oscilações e ruídos associados ao acionamento dos motores. O INA219 foi escolhido para medir tensão e corrente por I²C, utilizando GPIO 21 (SDA) e GPIO 22 (SCL).
+A energia consumida por cada grupo de componentes foi calculada a partir da tensão de operação, da corrente média por unidade e do tempo de uso:
 
-O dimensionamento energético estima 2,16565 Wh por 30 minutos de operação e aplica margem de 20%, resultando em 2,599 Wh. A bateria nominalmente armazena 5,92 Wh; considerando o limite de utilização de 80%, a energia disponível de referência é 4,736 Wh. Esses valores representam estimativas de projeto, não substituem a medição em funcionamento real.
+$$
+E_i = n_i V_i I_i t_i
+$$
 
-## 4.5 Controle e navegação
+Nessa expressão, $n_i$ é a quantidade de componentes do grupo. Os dados adotados e os resultados estão reunidos na tabela a seguir.
+
+**Tabela 1 — Consumo energético estimado para 1800 s de operação.**
+
+| Componente | Quantidade | Tensão (V) | Corrente por unidade (mA) | Tempo (s) | Energia (J) | Energia (Wh) |
+|:--|--:|--:|--:|--:|--:|--:|
+| Motores DC N20 | 2 | 6,0 | 300 | 1800 | 6480,00 | 1,80000 |
+| Ponte H L298N | 1 | 5,0 | 40 | 1800 | 360,00 | 0,10000 |
+| Sensores IR | 3 | 3,3 | 20 | 1800 | 356,40 | 0,09900 |
+| ESP32 | 1 | 3,3 | 100 | 1800 | 594,00 | 0,16500 |
+| INA219 | 1 | 3,3 | 1 | 1800 | 5,94 | 0,00165 |
+| **Total** | | | | | **7796,34** | **2,16565** |
+
+O consumo estimado por lançamento é de **7796,34 J**, equivalentes a **2,16565 Wh**. Os motores respondem pela maior parte dessa demanda. Com uma margem de dimensionamento de 20%, a energia requerida passa a:
+
+$$
+E_{\mathrm{dim}}
+= 1{,}20 E_{\mathrm{total}}
+= 2{,}599\ \mathrm{Wh}
+$$
+
+## 4.5.2 Fonte de alimentação
+
+A fonte selecionada é uma bateria LiPo 2S de 800 mAh. Com tensão nominal de 7,4 V, ela armazena 5,92 Wh. O projeto limita a utilização a 80% da capacidade, preservando uma parcela da carga para evitar descarga excessiva da bateria. Nessas condições, a energia considerada disponível é:
+
+$$
+E_{\mathrm{disp}}
+= 0{,}80(5{,}92)
+= 4{,}736\ \mathrm{Wh}
+$$
+
+Esse valor supera os **2,599 Wh** estabelecidos para o lançamento.
+
+## 4.5.3 Circuito de alimentação
+
+A bateria alimenta o barramento principal através do INA219 e da chave geral. Instalado em série com o positivo da bateria, o INA219 mede a corrente fornecida ao conjunto. A ponte H recebe energia desse barramento e aciona os dois motores conforme os sinais enviados pelo ESP32. O regulador de 5 V presente no módulo L298N alimenta o pino VIN da placa ESP32; a linha de 3,3 V da placa alimenta os sensores IR, o INA219 e os encoders.
+
+A distribuição separa os caminhos de corrente dos motores das linhas de alimentação e sinal dos sensores, mantendo o terra comum necessário às medições e ao controle. Capacitores nos barramentos de alimentação e próximos aos circuitos integrados reduzem as variações de tensão e a propagação do ruído produzido durante a comutação dos motores. A chave geral permite desligar o robô sem remover a bateria.
+
+
+A fonte de energia é uma bateria LiPo 2S de 800 mAh, com tensão nominal de 7,4 V e tensão máxima de 8,4 V. O projeto prevê um regulador LM7805 para fornecer 5 V ao pino VIN do ESP32, além de capacitores de desacoplamento para reduzir oscilações e ruídos associados ao acionamento dos motores.
+
+O dimensionamento energético estima 2,16565 Wh por 30 minutos de operação e aplica margem de 20%, resultando em 2,599 Wh. A bateria nominalmente armazena 5,92 Wh; considerando o limite de utilização de 80%, a energia disponível de referência é 4,736 Wh.
+
+## 4.6 Controle e navegação
 
 O firmware implementa uma estratégia de seguimento de parede à direita. A cada ciclo, o sistema interpreta o padrão de paredes detectadas e seleciona uma ação. Quando a frente está livre e a parede direita é identificada, o robô avança. Em configurações de cruzamento, pode executar uma curva de 90° sem ré; em cantos fechados, pode realizar a curva com ré; em becos sem saída, executa giro de 180°.
 
@@ -311,9 +358,9 @@ O deslocamento é estimado pelos encoders. A diferença entre as contagens das r
 
 A lógica de navegação embarcada é independente da interface web. A aplicação supervisora não determina cada movimento; ela solicita o início ou a interrupção e recebe os eventos e amostras produzidos pelo robô.
 
-## 4.6 Descrição do software
+## 4.7 Descrição do software
 
-### 4.6.1 Arquitetura geral
+### 4.7.1 Arquitetura geral
 
 A solução de software é composta por quatro blocos principais: firmware embarcado no ESP32, broker Eclipse Mosquitto, backend Java/Spring Boot e frontend React/Vite. O PostgreSQL armazena tentativas e amostras de telemetria. Os serviços do backend, o banco e o broker são executados localmente por Docker Compose; o frontend é iniciado separadamente durante o desenvolvimento. A arquitetura não depende de serviços em nuvem.
 
@@ -325,7 +372,7 @@ O firmware publica eventos e amostras pelo protocolo MQTT. O backend recebe os d
 
 *Figura 6 — Diagramas de componentes e de atividades da plataforma de software.*
 
-### 4.6.2 Comunicação entre os componentes
+### 4.7.2 Comunicação entre os componentes
 
 | **Origem e destino**    | **Protocolo**         | **Responsabilidade**                                                                  |
 |-------------------------|-----------------------|---------------------------------------------------------------------------------------|
@@ -336,7 +383,7 @@ O firmware publica eventos e amostras pelo protocolo MQTT. O backend recebe os d
 | Robô → broker → backend | MQTT                  | Enviar \`run.started\`, \`telemetry.sample\`, \`run.finished\` e \`run.interrupted\`. |
 | Backend ↔ PostgreSQL    | JPA/SQL               | Persistir e consultar execuções e amostras.                                           |
 
-### 4.6.3 Backend
+### 4.7.3 Backend
 
 O backend foi desenvolvido em Java 21 com Spring Boot 4.1.1. Sua organização separa controllers, serviços, modelos, DTOs, repositórios, mapeadores e adaptadores de comunicação. O \`RunController\` recebe solicitações REST; \`RunLifecycleService\` coordena o ciclo de vida das tentativas; \`TelemetryService\` valida e processa as amostras; \`RunQueryService\` atende às consultas; os adaptadores MQTT recebem e publicam mensagens; e o adaptador WebSocket distribui atualizações para a interface.
 
@@ -344,7 +391,7 @@ O ciclo de execução utiliza estados explícitos: \`START_REQUESTED\`, \`IN_PRO
 
 O backend aplica timeout de início e interrupção e solicita encerramento automático ao atingir dez minutos. As amostras são validadas quanto ao identificador da execução, estado, sequência e posição dentro das dimensões confirmadas. A carga consumida é estimada pela integração da corrente ao longo do tempo; a energia, pela integração da potência; e a velocidade média, pela distância acumulada dividida pelo tempo.
 
-### 4.6.4 Frontend
+### 4.7.4 Frontend
 
 A interface foi desenvolvida com React, TypeScript e Vite. A aplicação possui quatro áreas funcionais: monitoramento em tempo real, consulta geral, consulta por labirinto e detalhe da execução. A tela de monitoramento apresenta a grade e o trajeto, métricas, condição de conexão e controles de preparação, início e interrupção. As telas de consulta permitem localizar execuções e analisar os dados armazenados.
 
@@ -360,7 +407,7 @@ A interface pode representar grades configuráveis de 1 × 1 até 18 × 18, embo
 
 *Figura 7 — Telas da aplicação web: monitoramento, consulta geral, consulta por labirinto e detalhe da execução.*
 
-### 4.6.5 Banco de dados
+### 4.7.5 Banco de dados
 
 O PostgreSQL foi escolhido como banco relacional local. O modelo persistido possui duas entidades centrais: \`Run\`, que representa uma tentativa, e \`TelemetrySample\`, que representa uma amostra recebida durante a tentativa. Uma execução pode possuir zero ou muitas amostras; cada amostra pertence a uma execução.
 
@@ -372,7 +419,7 @@ A entidade \`Run\` registra identificador, estado, horários, dimensões do labi
 
 *Figura 8 — Diagramas de implantação e do modelo de dados da plataforma de software.*
 
-### 4.6.6 Protótipos e páginas
+### 4.7.6 Protótipos e páginas
 
 ![Protótipo de baixa fidelidade das telas de monitoramento e consulta.](figs/prototipo-de-baixa-fidelidade.png)
 
@@ -380,7 +427,7 @@ A entidade \`Run\` registra identificador, estado, horários, dimensões do labi
 
 Antes da implementação visual, foi elaborado um protótipo de baixa fidelidade para validar a organização das informações e a navegação entre páginas. O protótipo funcional foi então implementado com quatro páginas: Monitoramento em Tempo Real, Consulta Geral, Consulta por Labirinto e Detalhe da Execução.
 
-## 4.7 Backlog e histórias de usuário
+## 4.8 Backlog e histórias de usuário
 
 O backlog foi organizado em 55 histórias de usuário correspondentes aos 55 requisitos funcionais, distribuídas pelos sete épicos. Essa relação 1:1 foi adotada para facilitar a rastreabilidade nesta versão do projeto. Os critérios de aceitação e o acompanhamento das histórias são mantidos nas issues do GitHub Projects.
 
@@ -395,7 +442,7 @@ O backlog foi organizado em 55 histórias de usuário correspondentes aos 55 req
 | Integração e Validação     | HU53–HU55                | 3              |
 | Total                      | HU01–HU55                | 55             |
 
-## 4.8 Integração dos subsistemas
+## 4.9 Integração dos subsistemas
 
 A integração ocorreu por interfaces mecânicas, elétricas, de firmware e de comunicação. A estrutura acomodou a bateria, os motores e a placa eletrônica; o sistema de energia forneceu o barramento principal e a alimentação lógica; o ESP32 integrou sensores, encoders e atuadores; e a aplicação de software recebeu os eventos e amostras para exibição e persistência.
 
