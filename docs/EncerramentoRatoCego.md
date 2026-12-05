@@ -693,8 +693,6 @@ Os resultados sustentam a validação de diversos componentes e fluxos: constru�
 
 - Desenvolver o próprio divisor de tensão e cálculo de resistor shunt para medir tensão, corrente e potência.
 
-- Inspecionar continuidade, soldas e trilhas do INA219 e repetir a validação I²C na placa definitiva.
-
 - Recarregar a bateria antes dos ensaios, registrar tensão sob carga e avaliar a alimentação durante acelerações e curvas.
 
 - Reavaliar o regulador e a distribuição de potência para evitar quedas de tensão que reiniciem o ESP32.
