@@ -317,7 +317,7 @@ Nessa expressão, $n_i$ é a quantidade de componentes do grupo. Os dados adotad
 | Componente | Quantidade | Tensão (V) | Corrente por unidade (mA) | Tempo (s) | Energia (J) | Energia (Wh) |
 |:--|--:|--:|--:|--:|--:|--:|
 | Motores DC N20 | 2 | 6,0 | 300 | 1800 | 6480,00 | 1,80000 |
-| Ponte H L298N | 1 | 5,0 | 40 | 1800 | 360,00 | 0,10000 |
+| Ponte H MX1508 | 1 | 5,0 | 40 | 1800 | 360,00 | 0,10000 |
 | Sensores IR | 3 | 3,3 | 20 | 1800 | 356,40 | 0,09900 |
 | ESP32 | 1 | 3,3 | 100 | 1800 | 594,00 | 0,16500 |
 | INA219 | 1 | 3,3 | 1 | 1800 | 5,94 | 0,00165 |
