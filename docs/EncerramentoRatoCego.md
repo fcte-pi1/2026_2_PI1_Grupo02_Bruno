@@ -345,7 +345,7 @@ Esse valor supera os **2,599 Wh** estabelecidos para o lançamento.
 
 ## 4.5.3 Circuito de alimentação
 
-A bateria alimenta o barramento principal através do INA219 e da chave geral. Instalado em série com o positivo da bateria, o INA219 mede a corrente fornecida ao conjunto. A ponte H recebe energia desse barramento e aciona os dois motores conforme os sinais enviados pelo ESP32. O regulador de 5 V presente no módulo L298N alimenta o pino VIN da placa ESP32; a linha de 3,3 V da placa alimenta os sensores IR, o INA219 e os encoders.
+A bateria alimenta o barramento principal através do INA219 e da chave geral. Instalado em série com o positivo da bateria, o INA219 mede a corrente fornecida ao conjunto. A ponte H recebe energia desse barramento e aciona os dois motores conforme os sinais enviados pelo ESP32. O regulador de 5 V  alimenta o pino VIN da placa ESP32; a linha de 3,3 V da placa alimenta os sensores IR, o INA219 e os encoders.
 
 A distribuição separa os caminhos de corrente dos motores das linhas de alimentação e sinal dos sensores, mantendo o terra comum necessário às medições e ao controle. Capacitores nos barramentos de alimentação e próximos aos circuitos integrados reduzem as variações de tensão e a propagação do ruído produzido durante a comutação dos motores. A chave geral permite desligar o robô sem remover a bateria.
 
