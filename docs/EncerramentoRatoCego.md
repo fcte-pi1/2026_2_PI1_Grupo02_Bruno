@@ -777,3 +777,5 @@ A composição nominal das subequipes, conforme registrada no TAP, é apresentad
 Repositório GitHub: https://github.com/fcte-pi1/2026_2_PI1_Grupo02_Bruno
 
 Link permanente do commit utilizado para gerar este PDF: 
+
+https://github.com/fcte-pi1/2026_2_PI1_Grupo02_Bruno/blob/e657a84dbe96553569d500a6a252bd9a5f8d5044/docs/EncerramentoRatoCego.md
