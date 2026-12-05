@@ -278,6 +278,9 @@ Toda a parte eletrônica do projeto foi montada em uma placa perfurada, na qual 
 
 <img width="4080" height="3060" alt="placa1" src="https://github.com/user-attachments/assets/782374e6-c7b7-4791-8336-6239513249fa" />
 
+<img width="3832" height="2380" alt="Screenshot_20261204_230132_Gallery" src="https://github.com/user-attachments/assets/4370be3f-152c-4844-a2c9-ad6bd547963c" />
+
+
 ### 4.4.5 Problemas com os sensores
 Como mencionado anteriormente, os sensores inicialmente utilizados no projeto foram os FC-51. Após uma modificação no circuito receptor, foi possível realizar leituras analógicas, permitindo estimar a distância entre o robô e as paredes do labirinto. Entretanto, esses sensores não possuem um filtro adequado para interferências externas de radiação infravermelha, o que os tornava bastante suscetíveis a variações nas condições de iluminação do ambiente. Essa característica representou um dos principais problemas enfrentados durante o desenvolvimento do projeto, comprometendo a confiabilidade das leituras.
 
@@ -286,8 +289,6 @@ Diante dessa limitação, foi desenvolvida uma nova placa utilizando sensores VL
 A placa desenvolvida posteriormente pode ser observado a seguir.
 
 <img width="4080" height="3060" alt="placa2" src="https://github.com/user-attachments/assets/af746fdc-47ba-4d80-9f8c-24299db4d881" />
-
-<img width="3832" height="2380" alt="Screenshot_20261204_230132_Gallery" src="https://github.com/user-attachments/assets/b06476a9-961b-4281-ad0a-1e34ad2523e9" />
 
 
 
