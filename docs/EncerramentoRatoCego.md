@@ -288,7 +288,16 @@ A placa desenvolvida posteriormente pode ser observado a seguir.
 <img width="4080" height="3060" alt="placa2" src="https://github.com/user-attachments/assets/af746fdc-47ba-4d80-9f8c-24299db4d881" />
 
 
-### 4.4.6 Sistema de alimentação
+### 4.4.6 Desenvolvimento de PCB
+
+Paralelamente à montagem do circuito em placa perfurada, foi iniciado o desenvolvimento de uma PCB (Placa de Circuito Impresso) própria para o robô, com o objetivo de integrar os componentes eletrônicos em uma única placa, proporcionando uma montagem mais organizada e compacta. O projeto foi elaborado utilizando o software KiCad 10.0.
+
+Entretanto, devido ao prazo reduzido e aos problemas enfrentados com os sensores, não foi possível concluir o desenvolvimento e a fabricação da placa antes da competição. Dessa forma, o projeto permaneceu em fase de desenvolvimento, podendo ser visualizado na imagem a seguir.
+
+<img width="1917" height="987" alt="placa3" src="https://github.com/user-attachments/assets/8a98a95e-1641-4a5c-b151-f8713451db80" />
+
+
+### 4.4.7 Sistema de alimentação
 
 A fonte de energia é uma bateria LiPo 2S de 800 mAh, com tensão nominal de 7,4 V e tensão máxima de 8,4 V. O projeto prevê um regulador LM7805 para fornecer 5 V ao pino VIN do ESP32, além de capacitores de desacoplamento para reduzir oscilações e ruídos associados ao acionamento dos motores. O INA219 foi escolhido para medir tensão e corrente por I²C, utilizando GPIO 21 (SDA) e GPIO 22 (SCL).
 
