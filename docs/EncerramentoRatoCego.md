@@ -622,7 +622,9 @@ Os resultados sustentam a validação de diversos componentes e fluxos: constru�
 
 ## 8.4 Pontos fracos e limitações
 
-- A leitura do INA219 não foi restabelecida na placa final soldada, exigindo estimativa de tensão e corrente por fallback.
+- Sensores infra-vermelho extremamente reativos.
+
+- INA219 com construção muito suscetível a falhas.
 
 - A descarga avançada da bateria provocou brownout durante a corrida 75.
 
@@ -639,6 +641,8 @@ Os resultados sustentam a validação de diversos componentes e fluxos: constru�
 ## 8.5 Recomendações para projetos futuros
 
 - O maior investimento de um projeto como esse deve ser nos sensores.
+
+- Desenvolver o próprio divisor de tensão e cálculo de resistor shunt para medir tensão, corrente e potência.
 
 - Inspecionar continuidade, soldas e trilhas do INA219 e repetir a validação I²C na placa definitiva.
 
