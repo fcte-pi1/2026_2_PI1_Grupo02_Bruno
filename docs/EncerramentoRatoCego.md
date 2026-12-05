@@ -258,7 +258,7 @@ O processamento embarcado é realizado por um ESP32 da família ESP-WROOM-32. O 
 
 ### 4.4.2 Sensores de proximidade
 
-O conjunto documentado utiliza módulos infravermelhos FC-51 que foram modificados de maneira a identificar a presença de paredes. As leituras são realizadas por entradas analógicas do ESP32 e comparadas com um limiar de referência. O firmware considera os estados de parede à esquerda, à frente e à direita para decidir os movimentos. A documentação descreve quatro posições de sensoriamento no protótipo, incluindo uma orientação traseira usada para apoiar a inversão da frente lógica em becos sem saída, porém o sensor traseiro não foi utilizado na versão final do robô.
+O conjunto documentado utiliza módulos infravermelhos FC-51 que foram modificados de maneira a identificar a presença de paredes. As leituras são realizadas por entradas analógicas do ESP32 e comparadas com um limiar de referência. O firmware considera os estados de parede à esquerda, à frente e à direita para decidir os movimentos. A documentação descreve quatro posições de sensoriamento no protótipo, incluindo uma orientação traseira usada para apoiar a inversão da frente lógica em becos sem saída, porém o sensor traseiro não foi utilizado na versão final do robô por acabar não sendo tão conveniente quanto achávamos que seria.
 
 A limiarização simplifica a leitura em estados booleanos de parede presente ou ausente. O limiar inicial registrado nos testes de hardware é 1500 em uma escala ADC nominal de 0 a 4095. Esse método depende da calibração no ambiente de operação e não elimina, por si só, oscilações próximas ao limiar.
 
