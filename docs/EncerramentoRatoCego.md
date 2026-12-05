@@ -287,6 +287,9 @@ A placa desenvolvida posteriormente pode ser observado a seguir.
 
 <img width="4080" height="3060" alt="placa2" src="https://github.com/user-attachments/assets/af746fdc-47ba-4d80-9f8c-24299db4d881" />
 
+<img width="3832" height="2380" alt="Screenshot_20261204_230132_Gallery" src="https://github.com/user-attachments/assets/b06476a9-961b-4281-ad0a-1e34ad2523e9" />
+
+
 
 ### 4.4.6 Desenvolvimento de PCB
 
