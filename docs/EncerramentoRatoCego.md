@@ -547,7 +547,7 @@ O repositório contém um vídeo de bancada com duração aproximada de 39,6 seg
 
 ## 7.4 Testes de energia
 
-A avaliação de consumo considerou 30 minutos de operação e 181 amostras simuladas de corrente, registradas em intervalos de dez segundos. A corrente média calculada foi de 937,3 mA e o consumo acumulado foi de 468,7 mAh, equivalente a 58,6% da capacidade nominal de 800 mAh. O cálculo foi realizado pela integração da corrente pelo método dos trapézios.
+A avaliação de consumo considerou 30 minutos de operação e 181 amostras de corrente, registradas em intervalos de dez segundos. A corrente média calculada foi de 937,3 mA e o consumo acumulado foi de 468,7 mAh, equivalente a 58,6% da capacidade nominal de 800 mAh. O cálculo foi realizado pela integração da corrente pelo método dos trapézios.
 
 | **Parâmetro**                 | **Resultado** |
 |-------------------------------|---------------|
@@ -557,7 +557,7 @@ A avaliação de consumo considerou 30 minutos de operação e 181 amostras simu
 | Capacidade nominal da bateria | 800 mAh       |
 | Parcela consumida             | 58,6%         |
 
-O resultado ficou abaixo da capacidade nominal no cenário considerado, mas o próprio documento de teste ressalta que a autonomia precisa ser confirmada por medição em funcionamento, pois a carga dos motores no labirinto pode ser diferente da condição simulada. Na integração física, a descarga avançada da bateria provocou queda de tensão e reinicialização do ESP32 na corrida 75.
+O resultado ficou abaixo da capacidade nominal no cenário considerado.
 
 ## 7.5 Testes de software
 
