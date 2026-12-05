@@ -272,7 +272,23 @@ A locomoção utiliza dois motores DC N20 com encoders incrementais de quadratur
 
 Houve uma evolução no projeto do módulo da ponte H. Inicialmente, foi planejada a utilização do módulo L298N. Entretanto, devido à sua capacidade limitada de fornecimento de corrente para atender aos requisitos do projeto, optou-se por substituí-lo pelo módulo ponte H Mini MX1508. Além disso, a alimentação da ESP32 passou a ser realizada por meio de um regulador de tensão LM7805, garantindo uma alimentação adequada para o microcontrolador.
 
-### 4.4.4 Sistema de alimentação
+### 4.4.4 Desenvolvimento em placa perfurada
+
+Toda a parte eletrônica do projeto foi montada em uma placa perfurada, na qual foram soldados conectores do tipo barra de pinos para permitir o encaixe e a substituição de determinados componentes, enquanto outros foram soldados diretamente à placa. Para estabelecer as conexões elétricas entre os componentes, foram utilizadas tanto trilhas de solda quanto jumpers, garantindo a interligação dos circuitos conforme as necessidades do projeto, como ilustrado na imagem a seguir.
+
+<img width="4080" height="3060" alt="placa1" src="https://github.com/user-attachments/assets/782374e6-c7b7-4791-8336-6239513249fa" />
+
+### 4.4.5 Problemas com os sensores
+Como mencionado anteriormente, os sensores inicialmente utilizados no projeto foram os FC-51. Após uma modificação no circuito receptor, foi possível realizar leituras analógicas, permitindo estimar a distância entre o robô e as paredes do labirinto. Entretanto, esses sensores não possuem um filtro adequado para interferências externas de radiação infravermelha, o que os tornava bastante suscetíveis a variações nas condições de iluminação do ambiente. Essa característica representou um dos principais problemas enfrentados durante o desenvolvimento do projeto, comprometendo a confiabilidade das leituras.
+
+Diante dessa limitação, foi desenvolvida uma nova placa utilizando sensores VL53L0X, com o objetivo de obter medições de distância mais confiáveis. Contudo, devido às limitações de tempo, não foi possível concluir a implementação e a validação do firmware necessário para utilizar a nova placa antes da competição. Por esse motivo, optou-se por manter a placa original, equipada com os sensores FC-51, como solução principal para a competição, deixando a nova placa como uma alternativa caso o firmware dos VL53L0X fosse implementado e testado a tempo. Como isso não ocorreu, o robô competiu utilizando a configuração original.
+
+A placa desenvolvida posteriormente pode ser observado a seguir.
+
+<img width="4080" height="3060" alt="placa2" src="https://github.com/user-attachments/assets/af746fdc-47ba-4d80-9f8c-24299db4d881" />
+
+
+### 4.4.6 Sistema de alimentação
 
 A fonte de energia é uma bateria LiPo 2S de 800 mAh, com tensão nominal de 7,4 V e tensão máxima de 8,4 V. O projeto prevê um regulador LM7805 para fornecer 5 V ao pino VIN do ESP32, além de capacitores de desacoplamento para reduzir oscilações e ruídos associados ao acionamento dos motores. O INA219 foi escolhido para medir tensão e corrente por I²C, utilizando GPIO 21 (SDA) e GPIO 22 (SCL).
 
