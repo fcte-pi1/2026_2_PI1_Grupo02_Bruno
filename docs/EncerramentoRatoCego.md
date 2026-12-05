@@ -194,7 +194,7 @@ O Rato Cego é um robô móvel diferencial. Dois motores DC N20 acionam as rodas
 
 ![Diagrama de blocos do Micromouse com os principais módulos do robô.](Images/BLOCK_DIAGRAM.png)
 
-*Figura 1 — Diagrama de blocos do Micromouse, conforme documentação de hardware.*
+*Figura 1 — Diagrama de blocos do Micromouse.*
 
 O microcontrolador ESP32 executa o firmware embarcado. A navegação utiliza uma estratégia de seguimento de parede à direita (Right-Hand Rule), interpretando as paredes detectadas para escolher entre avançar, virar à direita, virar à esquerda ou realizar uma meia-volta em becos sem saída. A aplicação web não comanda diretamente os motores: ela seleciona o tipo de labirinto, solicita início ou interrupção e acompanha os dados publicados pelo robô.
 
