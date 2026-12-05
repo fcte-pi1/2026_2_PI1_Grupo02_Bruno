@@ -638,6 +638,8 @@ Os resultados sustentam a validação de diversos componentes e fluxos: constru�
 
 ## 8.5 Recomendações para projetos futuros
 
+- O maior investimento de um projeto como esse deve ser nos sensores.
+
 - Inspecionar continuidade, soldas e trilhas do INA219 e repetir a validação I²C na placa definitiva.
 
 - Recarregar a bateria antes dos ensaios, registrar tensão sob carga e avaliar a alimentação durante acelerações e curvas.
